@@ -1,3 +1,7 @@
+#[allow(non_snake_case)]
+mod moreEnums;
+mod option;
+
 #[derive(Debug)]
 enum IpAddrkind{
     V4,
@@ -24,6 +28,7 @@ struct IpAddr{
     kind: IpAddrkind,
     address: String,
 }
+
 
 #[allow(dead_code,unused_variables)]
 fn route(ip_kind: IpAddrkind){
@@ -52,4 +57,6 @@ fn main(){
     let newOffice: anotherIpAddr = anotherIpAddr::V6(String::from("::1"));
     println!("{newHome:#?}");
     println!("{newOffice:#?}");
+
+    moreEnums::moreEnums();
 }
