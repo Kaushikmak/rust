@@ -1,1 +1,1 @@
-Bunch of half cooked stuff that I learn in rsut
+Bunch of half cooked stuff that I learn in rust
