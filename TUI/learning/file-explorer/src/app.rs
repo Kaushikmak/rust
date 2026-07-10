@@ -24,6 +24,7 @@ pub struct App {
     pub input_mode: InputMode,
     pub show_help: bool,
     pub status_msg: Option<String>,
+    pub preview_scroll: u16,
 }
 
 impl App {
@@ -42,6 +43,7 @@ impl App {
             input_mode: InputMode::Normal,
             show_help: false,
             status_msg: Some("Welcome to File Explorer! Press '?' for Help.".to_string()),
+            preview_scroll: 0,
         };
         app.refresh()?;
         Ok(app)
@@ -92,7 +94,7 @@ impl App {
     pub fn update_preview(&mut self) {
         if let Some(selected) = self.table_state.selected() {
             if let Some(item) = self.items.get(selected) {
-                match read_file_preview(&item.path, 150, 32768) {
+                match read_file_preview(&item.path, 32768) {
                     Ok(content) => self.preview_content = content,
                     Err(e) => self.preview_content = format!("Error previewing file: {}", e),
                 }

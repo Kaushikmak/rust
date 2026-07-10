@@ -1,6 +1,6 @@
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout, Rect},
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, Paragraph, Row, Table, Wrap},
@@ -31,7 +31,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 
 fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     let mut header_spans = vec![
-        Span::styled(" CWD: ", MonokaiPro::header_style()),
+        Span::styled(" DIR: ", MonokaiPro::header_style()),
         Span::styled(
             app.current_dir.display().to_string(),
             Style::default()
@@ -70,7 +70,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
         } else {
             MonokaiPro::border_style()
         })
-        .title(" Monokai Pro File Explorer ")
+        .title(Line::from("Xenon").alignment(Alignment::Center))
         .title_style(MonokaiPro::header_style());
 
     let paragraph = Paragraph::new(Line::from(header_spans)).block(block);
@@ -164,12 +164,12 @@ fn render_file_table(frame: &mut Frame, app: &mut App, area: Rect) {
 fn render_preview_pane(frame: &mut Frame, app: &App, area: Rect) {
     let title = if let Some(selected) = app.table_state.selected() {
         if let Some(item) = app.items.get(selected) {
-            format!(" Preview: {} ", item.name)
+            format!("{}", item.name)
         } else {
-            " Preview ".to_string()
+            "".to_string()
         }
     } else {
-        " Preview ".to_string()
+        "".to_string()
     };
 
     let block = Block::default()
@@ -182,19 +182,19 @@ fn render_preview_pane(frame: &mut Frame, app: &App, area: Rect) {
     let preview_text = Paragraph::new(app.preview_content.as_str())
         .block(block)
         .style(MonokaiPro::base_style())
-        .wrap(Wrap { trim: false });
+        .wrap(Wrap { trim: false })
+        .scroll((app.preview_scroll, 0));
 
     frame.render_widget(preview_text, area);
 }
 
 fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     let status_str = app.status_msg.as_deref().unwrap_or("Ready");
-    let hints_str =
-        "[q] Quit | [?] Help | [/] Filter | [s] Sort | [.] Hidden | [Enter] Open | [Backspace] Up";
+    let hints_str = "[q] Quit | [?] Help | [/] Filter | [s] Sort | [.] Hidden | [Enter] Open | [Backspace] cd ..";
 
     let footer_layout = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
+        .constraints([Constraint::Percentage(40), Constraint::Percentage(60)])
         .split(area);
 
     let status_block = Block::default()
@@ -228,7 +228,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .title(" Help - Monokai Pro File Explorer ")
+        .title(" Help - Xenon File Explorer ")
         .title_style(
             Style::default()
                 .fg(MonokaiPro::PINK)
@@ -242,8 +242,10 @@ fn render_help_modal(frame: &mut Frame, area: Rect) {
             "Navigation & Actions",
             MonokaiPro::header_style(),
         )),
-        Line::from("  [j] / [Down]       : Move down in file list"),
-        Line::from("  [k] / [Up]         : Move up in file list"),
+        Line::from("  [j]                : Scroll selected file down in preview"),
+        Line::from("  [k]                : Scroll selected file up in preview"),
+        Line::from("  [Down]             : Move down in file list"),
+        Line::from("  [Up]               : Move up in file list"),
         Line::from("  [l] / [Right]      : Enter directory / Open item"),
         Line::from("  [h] / [Left]       : Go to parent directory"),
         Line::from("  [Enter]            : Enter directory / Open item"),

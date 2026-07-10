@@ -156,7 +156,7 @@ pub fn read_directory(
     Ok(items)
 }
 
-pub fn read_file_preview(path: &Path, max_lines: usize, max_bytes: usize) -> io::Result<String> {
+pub fn read_file_preview(path: &Path, max_bytes: usize) -> io::Result<String> {
     let meta = fs::metadata(path)?;
     if meta.is_dir() {
         return Ok(format!(
@@ -194,11 +194,8 @@ pub fn read_file_preview(path: &Path, max_lines: usize, max_bytes: usize) -> io:
 
     match String::from_utf8(buffer) {
         Ok(text) => {
-            let lines: Vec<&str> = text.lines().take(max_lines).collect();
+            let lines: Vec<&str> = text.lines().collect();
             let mut preview = lines.join("\n");
-            if text.lines().count() > max_lines || meta.len() as usize > max_bytes {
-                preview.push_str("\n\n... [Preview truncated] ...");
-            }
             if preview.is_empty() {
                 preview = "[Empty File]".to_string();
             }
