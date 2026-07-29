@@ -13,18 +13,16 @@ use crate::theme::MonokaiPro;
 pub fn render(frame: &mut Frame, app: &mut App) {
     let area = frame.area();
 
-    // Header and footer heights are derived from the same content-sizing
-    // functions that render_header/render_footer use, so the layout never
-    // guesses a fixed height and then clips content.
-    let header_height = header_content_lines(area.width, app) + 2; // +2 = top/bottom border
+
+    let header_height = header_content_lines(area.width, app) + 2;
     let footer_height = footer_content_lines(area.width) + 2;
 
     let main_layout = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(header_height), // Header / Path bar
-            Constraint::Min(0),                // Main content (Table + Preview)
-            Constraint::Length(footer_height),  // Status & Hints bar
+            Constraint::Length(header_height), 
+            Constraint::Min(0),                
+            Constraint::Length(footer_height), 
         ])
         .split(area);
 
@@ -37,9 +35,6 @@ pub fn render(frame: &mut Frame, app: &mut App) {
     }
 }
 
-/// Shortens a path to at most `max` *characters* (not bytes), keeping the
-/// tail and prefixing "...". Char-based to avoid panicking/splitting
-/// mid-UTF8-codepoint on non-ASCII directory names.
 fn shortend_path(path: &str, max: usize) -> String {
     let char_count = path.chars().count();
 
@@ -48,7 +43,6 @@ fn shortend_path(path: &str, max: usize) -> String {
     }
 
     if max <= 3 {
-        // Not enough room even for the ellipsis; just take what we can.
         return path.chars().take(max.max(1)).collect();
     }
 
@@ -61,14 +55,6 @@ fn shortend_path(path: &str, max: usize) -> String {
     format!("...{}", tail)
 }
 
-// ---------------------------------------------------------------------
-// Header
-// ---------------------------------------------------------------------
-
-/// How many *content* lines (not counting the border) the header needs
-/// at a given width. Kept in sync with render_header by construction --
-/// render_header calls this same function rather than re-deriving the
-/// branching independently.
 fn header_content_lines(width: u16, app: &App) -> u16 {
     const WIDE: u16 = 120;
     const MEDIUM: u16 = 80;
@@ -141,7 +127,6 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     let content_lines = header_content_lines(width, app);
 
     let lines: Vec<Line> = if content_lines == 1 {
-        // Single line: path, plus filter/sort inline if there's room (WIDE tier).
         let mut spans = path_spans;
         if width > WIDE {
             if is_filtering {
@@ -151,12 +136,9 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
             spans.push(Span::raw(" | "));
             spans.extend(sort_spans);
         }
-        // Below WIDE with 1 content line, filter is inactive and sort is
-        // simply omitted rather than hidden information -- it's always
-        // visible again the moment width grows past MEDIUM.
+
         vec![Line::from(spans)]
     } else {
-        // Two lines: path on top, filter/sort (whatever fits) on the second.
         let mut status_spans = Vec::new();
         if width > MEDIUM {
             if is_filtering {
@@ -165,8 +147,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
             }
             status_spans.extend(sort_spans);
         } else {
-            // Narrow: second line is dedicated to the filter (only shown
-            // when active/editing, per header_content_lines).
+
             status_spans.extend(filter_spans);
         }
         vec![Line::from(path_spans), Line::from(status_spans)]
@@ -185,13 +166,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-// ---------------------------------------------------------------------
-// Footer
-// ---------------------------------------------------------------------
 
-/// Individual hint segments. Never dropped -- only reflowed across more
-/// lines as space shrinks, so every keybinding stays visible/discoverable
-/// regardless of terminal width.
 const HINTS: &[&str] = &[
     "[q] Quit",
     "[?] Help",
@@ -202,9 +177,7 @@ const HINTS: &[&str] = &[
     "[Backspace] cd ..",
 ];
 
-/// Greedily packs hint segments into lines that fit `max_width` columns.
-/// A segment is never dropped -- worst case it gets its own (possibly
-/// overflowing) line rather than disappearing.
+
 fn wrap_hints(segments: &[&str], max_width: usize) -> Vec<String> {
     let sep = " | ";
     let mut lines = Vec::new();
@@ -236,22 +209,15 @@ fn wrap_hints(segments: &[&str], max_width: usize) -> Vec<String> {
     lines
 }
 
-/// Computes the wrapped hint lines and whether the footer should lay out
-/// status/hints side-by-side (wide) or stacked (narrow). Shared by both
-/// footer_content_lines (sizing) and render_footer (drawing) so they can
-/// never disagree about how many lines are needed.
 fn footer_layout(width: u16) -> (Vec<String>, bool) {
     const SIDE_BY_SIDE_MIN: u16 = 70;
 
     if width > SIDE_BY_SIDE_MIN {
-        // Status ~40%, hints ~60%. Wrap hints to that column budget
-        // (minus a little padding for the border/margins).
         let hints_width = ((width as f32 * 0.6) as usize).saturating_sub(2);
         let hint_lines = wrap_hints(HINTS, hints_width.max(10));
         (hint_lines, true)
     } else {
-        // Too tight to split columns without wrecking readability --
-        // stack status above hints, hints get the full width to wrap into.
+
         let hints_width = (width as usize).saturating_sub(2);
         let hint_lines = wrap_hints(HINTS, hints_width.max(10));
         (hint_lines, false)
@@ -327,9 +293,6 @@ fn render_footer(frame: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-// ---------------------------------------------------------------------
-// Main content (table + preview)
-// ---------------------------------------------------------------------
 
 fn render_main_content(frame: &mut Frame, app: &mut App, area: Rect) {
     let panes = if area.width >= 140 {
@@ -354,9 +317,6 @@ fn render_main_content(frame: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn render_file_table(frame: &mut Frame, app: &mut App, area: Rect) {
-    // Drop the "Modified" column below a width where three columns would
-    // squeeze into unreadable slivers, rather than shrinking it into
-    // garbled text. Name/Size always stay visible.
     let show_modified = area.width > 50;
 
     let (header_labels, widths): (Vec<&str>, Vec<Constraint>) = if show_modified {
@@ -471,9 +431,6 @@ fn render_preview_pane(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(preview_text, area);
 }
 
-// ---------------------------------------------------------------------
-// Help modal
-// ---------------------------------------------------------------------
 
 fn render_help_modal(frame: &mut Frame, area: Rect) {
     let modal_area = centered_rect(60, 70, area);
