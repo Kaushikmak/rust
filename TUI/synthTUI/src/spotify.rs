@@ -130,6 +130,8 @@ impl SpotifyClient {
         let mut req = self.http.request(method.clone(), url).bearer_auth(&token);
         if let Some(payload) = body {
             req = req.json(payload);
+        } else if matches!(method, Method::PUT | Method::POST) {
+            req = req.header(reqwest::header::CONTENT_LENGTH, 0);
         }
         let resp = req
             .send()
@@ -138,9 +140,11 @@ impl SpotifyClient {
 
         let resp = if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
             let new_token = self.force_refresh().await?;
-            let mut retry = self.http.request(method, url).bearer_auth(&new_token);
+            let mut retry = self.http.request(method.clone(), url).bearer_auth(&new_token);
             if let Some(payload) = body {
                 retry = retry.json(payload);
+            } else if matches!(method, Method::PUT | Method::POST) {
+                retry = retry.header(reqwest::header::CONTENT_LENGTH, 0);
             }
             retry
                 .send()
