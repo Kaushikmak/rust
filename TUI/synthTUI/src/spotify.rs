@@ -116,16 +116,12 @@ impl SpotifyClient {
         Ok(guard.access_token.clone())
     }
 
-    async fn request_json(&self, method: Method, url: &str) -> Result<Value> {
-        self.request_json_body(method, url, None).await
-    }
-
-    async fn request_json_body(
+    async fn send_ok(
         &self,
         method: Method,
         url: &str,
         body: Option<&Value>,
-    ) -> Result<Value> {
+    ) -> Result<reqwest::Response> {
         let token = self.ensure_token().await?;
         let mut req = self.http.request(method.clone(), url).bearer_auth(&token);
         if let Some(payload) = body {
@@ -155,12 +151,22 @@ impl SpotifyClient {
         };
 
         let status = resp.status();
-        if status == reqwest::StatusCode::NO_CONTENT {
-            return Ok(Value::Null);
-        }
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
             bail!("{}", format_api_error(status, &body));
+        }
+        Ok(resp)
+    }
+
+    async fn request_ok(&self, method: Method, url: &str, body: Option<&Value>) -> Result<()> {
+        let _ = self.send_ok(method, url, body).await?;
+        Ok(())
+    }
+
+    async fn request_json(&self, method: Method, url: &str) -> Result<Value> {
+        let resp = self.send_ok(method, url, None).await?;
+        if resp.status() == reqwest::StatusCode::NO_CONTENT {
+            return Ok(Value::Null);
         }
         let text = resp.text().await.unwrap_or_default();
         if text.is_empty() {
@@ -342,8 +348,7 @@ impl SpotifyClient {
     pub async fn save_track(&self, track_uri: &str) -> Result<()> {
         let encoded = crate::auth::percent_encode(track_uri);
         let url = format!("{API_BASE}/me/library?uris={encoded}");
-        self.request_json(Method::PUT, &url).await?;
-        Ok(())
+        self.request_ok(Method::PUT, &url, None).await
     }
 
     pub async fn playback_state(&self) -> Result<Option<PlaybackSnapshot>> {
@@ -367,9 +372,7 @@ impl SpotifyClient {
             "device_ids": [device_id],
             "play": play,
         });
-        self.request_json_body(Method::PUT, &url, Some(&body))
-            .await?;
-        Ok(())
+        self.request_ok(Method::PUT, &url, Some(&body)).await
     }
 
     pub async fn play_uri(&self, uri: &str, position_ms: u32) -> Result<()> {
@@ -378,52 +381,43 @@ impl SpotifyClient {
             "uris": [uri],
             "position_ms": position_ms,
         });
-        self.request_json_body(Method::PUT, &url, Some(&body))
-            .await?;
-        Ok(())
+        self.request_ok(Method::PUT, &url, Some(&body)).await
     }
 
     pub async fn resume(&self) -> Result<()> {
         let url = format!("{API_BASE}/me/player/play");
-        self.request_json(Method::PUT, &url).await?;
-        Ok(())
+        self.request_ok(Method::PUT, &url, None).await
     }
 
     pub async fn pause(&self) -> Result<()> {
         let url = format!("{API_BASE}/me/player/pause");
-        self.request_json(Method::PUT, &url).await?;
-        Ok(())
+        self.request_ok(Method::PUT, &url, None).await
     }
 
     pub async fn next_track(&self) -> Result<()> {
         let url = format!("{API_BASE}/me/player/next");
-        self.request_json(Method::POST, &url).await?;
-        Ok(())
+        self.request_ok(Method::POST, &url, None).await
     }
 
     pub async fn prev_track(&self) -> Result<()> {
         let url = format!("{API_BASE}/me/player/previous");
-        self.request_json(Method::POST, &url).await?;
-        Ok(())
+        self.request_ok(Method::POST, &url, None).await
     }
 
     pub async fn seek(&self, position_ms: u32) -> Result<()> {
         let url = format!("{API_BASE}/me/player/seek?position_ms={position_ms}");
-        self.request_json(Method::PUT, &url).await?;
-        Ok(())
+        self.request_ok(Method::PUT, &url, None).await
     }
 
     pub async fn set_volume(&self, pct: u8) -> Result<()> {
         let vol = pct.min(100);
         let url = format!("{API_BASE}/me/player/volume?volume_percent={vol}");
-        self.request_json(Method::PUT, &url).await?;
-        Ok(())
+        self.request_ok(Method::PUT, &url, None).await
     }
 
     pub async fn set_shuffle(&self, enabled: bool) -> Result<()> {
         let url = format!("{API_BASE}/me/player/shuffle?state={enabled}");
-        self.request_json(Method::PUT, &url).await?;
-        Ok(())
+        self.request_ok(Method::PUT, &url, None).await
     }
 
     pub async fn set_repeat(&self, state: RepeatState) -> Result<()> {
@@ -433,8 +427,7 @@ impl SpotifyClient {
             RepeatState::Track => "track",
         };
         let url = format!("{API_BASE}/me/player/repeat?state={s}");
-        self.request_json(Method::PUT, &url).await?;
-        Ok(())
+        self.request_ok(Method::PUT, &url, None).await
     }
 }
 
