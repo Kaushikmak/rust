@@ -155,16 +155,17 @@ fn render_sidebar(frame: &mut Frame, app: &App, area: Rect) {
             .map(|t| t.album.as_str())
             .filter(|s| !s.is_empty())
             .unwrap_or("Cover");
-        render_cover_art(frame, art, title, art_w, art_h, cover_area);
+        let url = app.cover_url.as_deref().unwrap_or("");
+        render_cover_art(frame, app, url, art, title, art_w, art_h, cover_area);
     }
 }
 
 fn cover_box_dims(area_w: u16, area_h: u16) -> Option<(u16, u16)> {
-    if area_h < 16 || area_w < 14 {
+    if area_h < 14 || area_w < 10 {
         return None;
     }
-    let inner_h = ((area_w - 2) / 2).clamp(5, 11).min(area_h / 2);
-    let inner_w = (inner_h * 2).min(area_w - 2);
+    let inner_h = ((area_w.saturating_sub(2)) / 2).clamp(4, 6).min(area_h / 3);
+    let inner_w = (inner_h * 2).min(area_w.saturating_sub(2));
     if inner_w == 0 || inner_h == 0 {
         return None;
     }
@@ -189,6 +190,8 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 
 fn render_cover_art(
     frame: &mut Frame,
+    app: &App,
+    url: &str,
     art: &CoverArt,
     title: &str,
     art_w: u16,
@@ -209,20 +212,27 @@ fn render_cover_art(
     let oy = inner.y + (inner.height - draw_h) / 2;
     let target_w = draw_w as u32;
     let target_h = (draw_h as u32) * 2;
-    let buf = frame.buffer_mut();
-
-    for dy in 0..draw_h {
-        let top_py = (dy as u32) * 2;
-        let bot_py = top_py + 1;
-        for dx in 0..draw_w {
-            let top = art.sample_rgb(dx as u32, top_py, target_w, target_h);
-            let bot = art.sample_rgb(dx as u32, bot_py, target_w, target_h);
-            let cell = &mut buf[(ox + dx, oy + dy)];
-            cell.set_char('▀');
-            cell.set_fg(Color::Rgb(top[0], top[1], top[2]));
-            cell.set_bg(Color::Rgb(bot[0], bot[1], bot[2]));
+    app.with_cover_pixels(url, art, target_w, target_h, |pixels| {
+        let buf = frame.buffer_mut();
+        for dy in 0..draw_h {
+            let top_py = (dy as u32) * 2;
+            let bot_py = top_py + 1;
+            for dx in 0..draw_w {
+                let top_i = ((top_py * target_w + dx as u32) * 3) as usize;
+                let bot_i = ((bot_py * target_w + dx as u32) * 3) as usize;
+                let Some(top) = pixels.get(top_i..top_i + 3) else {
+                    continue;
+                };
+                let Some(bot) = pixels.get(bot_i..bot_i + 3) else {
+                    continue;
+                };
+                let cell = &mut buf[(ox + dx, oy + dy)];
+                cell.set_char('▀');
+                cell.set_fg(Color::Rgb(top[0], top[1], top[2]));
+                cell.set_bg(Color::Rgb(bot[0], bot[1], bot[2]));
+            }
         }
-    }
+    });
 }
 
 fn render_main(frame: &mut Frame, app: &App, area: Rect) {
@@ -968,11 +978,12 @@ mod tests {
 
     #[test]
     fn cover_box_dims_square_and_bounded() {
-        assert_eq!(cover_box_dims(13, 24), None);
-        assert_eq!(cover_box_dims(24, 15), None);
-        for (w, h) in [(14, 16), (20, 20), (30, 18), (40, 40)] {
+        assert_eq!(cover_box_dims(9, 24), None);
+        assert_eq!(cover_box_dims(24, 13), None);
+        for (w, h) in [(10, 14), (14, 16), (20, 20), (30, 18), (40, 40)] {
             let (cw, ch) = cover_box_dims(w, h).expect("expected valid cover dims");
             assert_eq!(cw, ch * 2, "expected 2:1 cell aspect for ({w}, {h})");
+            assert!(ch <= 6, "compact cover height {ch} exceeded 6 for ({w}, {h})");
             assert!(cw <= w - 2, "width {cw} exceeded inner width {}", w - 2);
             assert!(ch + 2 <= h - 5, "cover height {} left too few library rows for {h}", ch + 2);
         }

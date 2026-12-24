@@ -8,6 +8,7 @@ use crate::{
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::{
+    cell::RefCell,
     collections::HashMap,
     time::Instant,
 };
@@ -93,6 +94,7 @@ pub struct App {
     pub cover_art: Option<CoverArt>,
     pub cover_url: Option<String>,
     pub cover_cache: HashMap<String, CoverArt>,
+    pub cover_resampled: RefCell<Option<(String, u32, u32, Vec<u8>)>>,
 
     // Local audio output devices
     pub devices: Vec<AudioDevice>,
@@ -160,6 +162,7 @@ impl App {
             cover_art: None,
             cover_url: None,
             cover_cache: HashMap::new(),
+            cover_resampled: RefCell::new(None),
             devices,
             device_idx,
             active_device_id,
@@ -271,6 +274,7 @@ impl App {
                 self.cover_cache.insert(url.clone(), art.clone());
                 if self.cover_url.as_deref() == Some(url.as_str()) {
                     self.cover_art = Some(art);
+                    *self.cover_resampled.borrow_mut() = None;
                 }
             }
             AppMessage::Status(s) => self.set_status(s),
@@ -417,8 +421,13 @@ impl App {
         let Some(url) = track.cover_url.clone() else {
             self.cover_url = None;
             self.cover_art = None;
+            *self.cover_resampled.borrow_mut() = None;
             return;
         };
+        if self.cover_url.as_deref() == Some(url.as_str()) && self.cover_art.is_some() {
+            return;
+        }
+        *self.cover_resampled.borrow_mut() = None;
         if let Some(cached) = self.cover_cache.get(&url).cloned() {
             self.cover_url = Some(url);
             self.cover_art = Some(cached);
@@ -432,6 +441,26 @@ impl App {
                 let _ = tx.send(AppMessage::CoverLoaded { url, art });
             }
         });
+    }
+
+    pub fn with_cover_pixels<R>(
+        &self,
+        url: &str,
+        art: &CoverArt,
+        target_w: u32,
+        target_h: u32,
+        f: impl FnOnce(&[u8]) -> R,
+    ) -> R {
+        let mut cache = self.cover_resampled.borrow_mut();
+        let needs_resample = !matches!(
+            cache.as_ref(),
+            Some((u, w, h, _)) if u == url && *w == target_w && *h == target_h
+        );
+        if needs_resample {
+            let pixels = art.resample(target_w, target_h);
+            *cache = Some((url.to_string(), target_w, target_h, pixels));
+        }
+        f(&cache.as_ref().expect("cover cache populated").3)
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {

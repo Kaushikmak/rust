@@ -382,8 +382,8 @@ fn parse_track_obj(v: &Value) -> Option<Track> {
     })
 }
 
-/// Picks the smallest image with width >= 150px (typically 300x300 from Spotify's
-/// `[640, 300, 64]` list), falling back to the last non-empty URL.
+/// Picks the highest-resolution image (largest `width`, e.g. 640x640 from Spotify's
+/// `[640, 300, 64]` list), falling back to the first non-empty URL when widths are missing.
 pub fn pick_cover_url(images: &Value) -> Option<String> {
     let arr = images.as_array()?;
     let best = arr
@@ -391,14 +391,14 @@ pub fn pick_cover_url(images: &Value) -> Option<String> {
         .filter_map(|img| {
             let url = img["url"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
             let width = img["width"].as_u64().unwrap_or(0);
-            (width >= 150).then_some((width, url))
+            (width > 0).then_some((width, url))
         })
-        .min_by_key(|(w, _)| *w)
+        .max_by_key(|(w, _)| *w)
         .map(|(_, url)| url.to_string());
     if best.is_some() {
         return best;
     }
-    arr.iter().rev().find_map(|img| {
+    arr.iter().find_map(|img| {
         img["url"]
             .as_str()
             .map(str::trim)
@@ -465,30 +465,30 @@ mod tests {
         assert_eq!(tracks[1].duration_ms, 180000);
         assert_eq!(
             tracks[0].cover_url.as_deref(),
-            Some("https://i.scdn.co/image/300")
+            Some("https://i.scdn.co/image/640")
         );
         assert_eq!(tracks[1].cover_url, None);
     }
 
     #[test]
-    fn pick_cover_url_prefers_smallest_ge_150_with_fallback() {
+    fn pick_cover_url_prefers_largest_with_fallback() {
         let images = json!([
-            {"url": "https://example.com/640.jpg", "width": 640},
             {"url": "https://example.com/300.jpg", "width": 300},
+            {"url": "https://example.com/640.jpg", "width": 640},
             {"url": "https://example.com/64.jpg", "width": 64}
         ]);
         assert_eq!(
             pick_cover_url(&images).as_deref(),
-            Some("https://example.com/300.jpg")
+            Some("https://example.com/640.jpg")
         );
 
-        let small_only = json!([
-            {"url": "https://example.com/64a.jpg", "width": 64},
-            {"url": "https://example.com/64b.jpg", "width": 64}
+        let no_widths = json!([
+            {"url": "https://example.com/first.jpg"},
+            {"url": "https://example.com/second.jpg"}
         ]);
         assert_eq!(
-            pick_cover_url(&small_only).as_deref(),
-            Some("https://example.com/64b.jpg")
+            pick_cover_url(&no_widths).as_deref(),
+            Some("https://example.com/first.jpg")
         );
 
         assert_eq!(pick_cover_url(&json!([])), None);
