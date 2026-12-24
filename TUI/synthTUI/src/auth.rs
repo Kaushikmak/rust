@@ -251,8 +251,12 @@ pub async fn connect_librespot(interactive_login: bool) -> Result<Session> {
     )
     .context("failed to initialize librespot cache")?;
 
+    let tmp_dir = cache_dir.join("tmp");
+    fs::create_dir_all(&tmp_dir)
+        .with_context(|| format!("failed to create librespot tmp dir {}", tmp_dir.display()))?;
+
     let session_cfg = SessionConfig {
-        tmp_dir: cache_dir.join("tmp"),
+        tmp_dir,
         ..SessionConfig::default()
     };
 
