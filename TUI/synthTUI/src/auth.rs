@@ -1,13 +1,6 @@
-use crate::config::{Config, LIBRESPOT_CLIENT_ID, LIBRESPOT_REDIRECT_URI, write_private};
+use crate::config::{Config, write_private};
 use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use librespot_core::{
-    authentication::Credentials,
-    cache::Cache,
-    config::SessionConfig,
-    session::Session,
-};
-use librespot_oauth::OAuthClientBuilder;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -236,65 +229,6 @@ async fn wait_for_oauth_code(listener: &TcpListener, expected_state: &str) -> Re
             return Ok(code);
         }
     }
-}
-
-/// Connects a librespot Session using cached reusable credentials when available,
-/// otherwise runs Spotify Desktop OAuth (required because custom dev Client IDs are
-/// rejected by Spotify's internal streaming keymaster).
-pub async fn connect_librespot(interactive_login: bool) -> Result<Session> {
-    let cache_dir = Config::librespot_cache_dir();
-    let cache = Cache::new(
-        Some(cache_dir.clone()),
-        Some(cache_dir.clone()),
-        Some(cache_dir.join("audio")),
-        Some(256 * 1024 * 1024),
-    )
-    .context("failed to initialize librespot cache")?;
-
-    let tmp_dir = cache_dir.join("tmp");
-    fs::create_dir_all(&tmp_dir)
-        .with_context(|| format!("failed to create librespot tmp dir {}", tmp_dir.display()))?;
-
-    let session_cfg = SessionConfig {
-        tmp_dir,
-        ..SessionConfig::default()
-    };
-
-    if let Some(creds) = cache.credentials() {
-        let session = Session::new(session_cfg.clone(), Some(cache.clone()));
-        if session.connect(creds, true).await.is_ok() {
-            return Ok(session);
-        }
-    }
-
-    if !interactive_login {
-        bail!("librespot credentials missing or expired; run with --login to authorize playback");
-    }
-
-    println!("\n[Playback login] Authorizing built-in librespot streaming...");
-    let oauth_client = OAuthClientBuilder::new(
-        LIBRESPOT_CLIENT_ID,
-        LIBRESPOT_REDIRECT_URI,
-        vec!["streaming"],
-    )
-    .open_in_browser()
-    .with_custom_message("synthTUI playback authorized! Return to your terminal.")
-    .build()
-    .context("failed to build librespot OAuth client")?;
-
-    let token = tokio::task::spawn_blocking(move || oauth_client.get_access_token())
-        .await
-        .context("librespot OAuth task panicked")?
-        .context("librespot OAuth failed")?;
-
-    let creds = Credentials::with_access_token(token.access_token);
-    let session = Session::new(session_cfg, Some(cache));
-    session
-        .connect(creds, true)
-        .await
-        .context("failed to connect librespot session (Spotify Premium required)")?;
-
-    Ok(session)
 }
 
 #[cfg(test)]
