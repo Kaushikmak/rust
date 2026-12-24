@@ -364,40 +364,59 @@ fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
             frame.render_widget(p, inner);
         }
         LyricsState::Plain(lines) => {
-            let rendered: Vec<Line> = lines
-                .iter()
-                .skip(app.lyrics_scroll)
-                .map(|l| Line::from(Span::styled(l, Style::default().fg(TEXT))))
-                .collect();
-            frame.render_widget(Paragraph::new(rendered).wrap(Wrap { trim: false }), inner);
+            let mut rendered: Vec<Line> = Vec::with_capacity(lines.len() * 2);
+            for l in lines.iter().skip(app.lyrics_scroll) {
+                rendered.push(Line::from(Span::styled(l, Style::default().fg(TEXT))));
+                rendered.push(Line::from(""));
+            }
+            frame.render_widget(
+                Paragraph::new(rendered)
+                    .alignment(Alignment::Center)
+                    .wrap(Wrap { trim: false }),
+                inner,
+            );
         }
         LyricsState::Synced(lines) => {
             let active = active_lyric_index(lines, pos_ms);
             let height = inner.height as usize;
             let focus_line = active.unwrap_or(app.lyrics_scroll);
-            let start = focus_line.saturating_sub(height / 2);
+            let step = if height >= 10 { 2 } else { 1 };
+            let visible = (height / step).max(1);
+            let start = focus_line.saturating_sub(visible / 2);
 
-            let rendered: Vec<Line> = lines
-                .iter()
-                .enumerate()
-                .skip(start)
-                .take(height)
-                .map(|(i, l)| {
-                    let style = if active == Some(i) {
-                        Style::default().fg(GREEN).add_modifier(Modifier::BOLD)
-                    } else if active.is_some_and(|a| i < a) {
+            let mut rendered: Vec<Line> = Vec::with_capacity(height);
+            for (i, l) in lines.iter().enumerate().skip(start).take(visible) {
+                let text = if l.text.is_empty() { "···" } else { &l.text };
+                if active == Some(i) {
+                    if step == 2 && !rendered.is_empty() {
+                        rendered.push(Line::from(""));
+                    }
+                    rendered.push(Line::from(Span::styled(
+                        format!("  ▸  {}  ◂  ", text.to_uppercase()),
+                        Style::default()
+                            .fg(GREEN)
+                            .bg(SURFACE)
+                            .add_modifier(Modifier::BOLD),
+                    )));
+                    if step == 2 {
+                        rendered.push(Line::from(""));
+                    }
+                } else {
+                    let style = if active.is_some_and(|a| i < a) {
                         Style::default().fg(MUTED)
                     } else {
                         Style::default().fg(TEXT)
                     };
-                    Line::from(Span::styled(
-                        if l.text.is_empty() { "···" } else { &l.text },
-                        style,
-                    ))
-                })
-                .collect();
+                    rendered.push(Line::from(Span::styled(text, style)));
+                    if step == 2 {
+                        rendered.push(Line::from(""));
+                    }
+                }
+            }
 
-            let p = Paragraph::new(rendered).alignment(Alignment::Center);
+            let p = Paragraph::new(rendered)
+                .alignment(Alignment::Center)
+                .wrap(Wrap { trim: true });
             frame.render_widget(p, inner);
         }
     }
