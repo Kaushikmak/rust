@@ -1,0 +1,559 @@
+use crate::{
+    app::{App, Focus, SearchTab, View, format_ms},
+    lyrics::{LyricsState, active_lyric_index},
+    player::RepeatMode,
+};
+use ratatui::{
+    Frame,
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Tabs, Wrap},
+};
+
+const GREEN: Color = Color::Rgb(29, 185, 84);
+const BG: Color = Color::Rgb(18, 18, 18);
+const SURFACE: Color = Color::Rgb(26, 26, 26);
+const BORDER_DIM: Color = Color::Rgb(64, 64, 64);
+const MUTED: Color = Color::Rgb(160, 160, 160);
+const TEXT: Color = Color::Rgb(240, 240, 240);
+
+pub fn render(frame: &mut Frame, app: &App) {
+    let area = frame.area();
+    frame.render_widget(Block::default().style(Style::default().bg(BG)), area);
+
+    let root = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(8),
+            Constraint::Length(5),
+        ])
+        .split(area);
+
+    render_header(frame, app, root[0]);
+
+    let body = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(26), Constraint::Percentage(74)])
+        .split(root[1]);
+
+    render_sidebar(frame, app, body[0]);
+    render_main(frame, app, body[1]);
+    render_now_playing(frame, app, root[2]);
+
+    if app.show_help {
+        render_help_modal(frame, area);
+    }
+}
+
+fn render_header(frame: &mut Frame, app: &App, area: Rect) {
+    let titles = [
+        "1 Tracks",
+        "2 Search",
+        "3 Lyrics",
+        "4 Queue",
+        "5 Devices",
+    ];
+    let selected = match app.view {
+        View::Tracks => 0,
+        View::Search => 1,
+        View::Lyrics => 2,
+        View::Queue => 3,
+        View::Devices => 4,
+    };
+
+    let chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Length(22), Constraint::Min(30), Constraint::Length(24)])
+        .split(area);
+
+    let brand = Paragraph::new(Line::from(vec![
+        Span::styled("● ", Style::default().fg(GREEN).add_modifier(Modifier::BOLD)),
+        Span::styled("synthTUI", Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
+    ]))
+    .block(panel_block("Spotify Local", false));
+    frame.render_widget(brand, chunks[0]);
+
+    let tabs = Tabs::new(titles)
+        .select(selected)
+        .style(Style::default().fg(MUTED))
+        .highlight_style(Style::default().fg(GREEN).add_modifier(Modifier::BOLD))
+        .divider(" │ ")
+        .block(panel_block("Views", false));
+    frame.render_widget(tabs, chunks[1]);
+
+    let user = Paragraph::new(Line::from(Span::styled(
+        &app.user_name,
+        Style::default().fg(TEXT),
+    )))
+    .alignment(Alignment::Right)
+    .block(panel_block("Account", false));
+    frame.render_widget(user, chunks[2]);
+}
+
+fn render_sidebar(frame: &mut Frame, app: &App, area: Rect) {
+    let focused = app.focus == Focus::Sidebar;
+    let items: Vec<ListItem> = app
+        .playlists
+        .iter()
+        .map(|p| {
+            let line = Line::from(Span::styled(&p.name, Style::default().fg(TEXT)));
+            ListItem::new(line)
+        })
+        .collect();
+
+    let list = List::new(items)
+        .block(panel_block("Library", focused))
+        .highlight_style(
+            Style::default()
+                .bg(SURFACE)
+                .fg(GREEN)
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("▸ ");
+
+    let mut state = ListState::default();
+    if !app.playlists.is_empty() {
+        state.select(Some(app.sidebar_idx));
+    }
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
+fn render_main(frame: &mut Frame, app: &App, area: Rect) {
+    let focused = app.focus == Focus::Main;
+    match app.view {
+        View::Tracks => render_tracks(frame, app, area, focused),
+        View::Search => render_search(frame, app, area, focused),
+        View::Lyrics => render_lyrics(frame, app, area, focused),
+        View::Queue => render_queue(frame, app, area, focused),
+        View::Devices => render_devices(frame, app, area, focused),
+    }
+}
+
+fn render_tracks(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
+    let current_id = app.queue.current_track().map(|t| t.id.as_str());
+    let rows: Vec<Row> = app
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let is_current = current_id == Some(t.id.as_str());
+            let num = if is_current {
+                "♪".to_string()
+            } else {
+                (i + 1).to_string()
+            };
+            let title_style = if is_current {
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(TEXT)
+            };
+            Row::new(vec![
+                num,
+                t.title.clone(),
+                t.artist.clone(),
+                t.album.clone(),
+                format_ms(t.duration_ms as u64),
+            ])
+            .style(title_style)
+        })
+        .collect();
+
+    let header = Row::new(vec!["#", "Title", "Artist", "Album", "Time"]).style(
+        Style::default()
+            .fg(MUTED)
+            .add_modifier(Modifier::BOLD),
+    );
+
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(4),
+            Constraint::Percentage(34),
+            Constraint::Percentage(26),
+            Constraint::Percentage(26),
+            Constraint::Length(6),
+        ],
+    )
+    .header(header)
+    .block(panel_block(&app.tracks_title, focused))
+    .row_highlight_style(
+        Style::default()
+            .bg(SURFACE)
+            .fg(GREEN)
+            .add_modifier(Modifier::BOLD),
+    )
+    .highlight_symbol("▸ ");
+
+    let mut state = TableState::default();
+    if !app.tracks.is_empty() {
+        state.select(Some(app.track_idx));
+    }
+    frame.render_stateful_widget(table, area, &mut state);
+}
+
+fn render_search(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(3), Constraint::Length(2), Constraint::Min(4)])
+        .split(area);
+
+    let input_title = if app.editing_search {
+        "Search (typing — Enter to search, Esc to cancel)"
+    } else {
+        "Search (press / to type, t to switch tab)"
+    };
+    let cursor = if app.editing_search { "▌" } else { "" };
+    let input = Paragraph::new(format!("{}{cursor}", app.search_input))
+        .style(Style::default().fg(if app.editing_search { GREEN } else { TEXT }))
+        .block(panel_block(input_title, app.editing_search || focused));
+    frame.render_widget(input, chunks[0]);
+
+    let tab_idx = match app.search_tab {
+        SearchTab::Tracks => 0,
+        SearchTab::Albums => 1,
+        SearchTab::Artists => 2,
+    };
+    let tabs = Tabs::new([
+        format!("Tracks ({})", app.search_results.tracks.len()),
+        format!("Albums ({})", app.search_results.albums.len()),
+        format!("Artists ({})", app.search_results.artists.len()),
+    ])
+    .select(tab_idx)
+    .style(Style::default().fg(MUTED))
+    .highlight_style(Style::default().fg(GREEN).add_modifier(Modifier::BOLD))
+    .divider(" │ ");
+    frame.render_widget(tabs, chunks[1]);
+
+    let items: Vec<ListItem> = match app.search_tab {
+        SearchTab::Tracks => app
+            .search_results
+            .tracks
+            .iter()
+            .map(|t| {
+                ListItem::new(format!(
+                    "{} — {}  [{}]",
+                    t.title,
+                    t.artist,
+                    format_ms(t.duration_ms as u64)
+                ))
+            })
+            .collect(),
+        SearchTab::Albums => app
+            .search_results
+            .albums
+            .iter()
+            .map(|a| ListItem::new(format!("{} — {} ({})", a.name, a.artist, a.year)))
+            .collect(),
+        SearchTab::Artists => app
+            .search_results
+            .artists
+            .iter()
+            .map(|a| ListItem::new(format!("{}  ({} followers)", a.name, a.followers)))
+            .collect(),
+    };
+
+    let list = List::new(items)
+        .block(panel_block("Results", focused && !app.editing_search))
+        .highlight_style(
+            Style::default()
+                .bg(SURFACE)
+                .fg(GREEN)
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("▸ ");
+    let mut state = ListState::default();
+    let len = match app.search_tab {
+        SearchTab::Tracks => app.search_results.tracks.len(),
+        SearchTab::Albums => app.search_results.albums.len(),
+        SearchTab::Artists => app.search_results.artists.len(),
+    };
+    if len > 0 {
+        state.select(Some(app.search_idx));
+    }
+    frame.render_stateful_widget(list, chunks[2], &mut state);
+}
+
+fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
+    let block = panel_block("Synced Lyrics (LRCLIB)", focused);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let pos_ms = app.live_position_ms();
+    match &app.lyrics {
+        LyricsState::Idle => {
+            let p = Paragraph::new("Start playing a track to load synced lyrics.")
+                .style(Style::default().fg(MUTED))
+                .alignment(Alignment::Center);
+            frame.render_widget(p, inner);
+        }
+        LyricsState::Loading(title) => {
+            let p = Paragraph::new(format!("Loading lyrics for \"{title}\"..."))
+                .style(Style::default().fg(MUTED))
+                .alignment(Alignment::Center);
+            frame.render_widget(p, inner);
+        }
+        LyricsState::Instrumental => {
+            let p = Paragraph::new("♫ Instrumental Track ♫")
+                .style(Style::default().fg(GREEN).add_modifier(Modifier::BOLD))
+                .alignment(Alignment::Center);
+            frame.render_widget(p, inner);
+        }
+        LyricsState::NotFound(msg) => {
+            let p = Paragraph::new(msg.as_str())
+                .style(Style::default().fg(MUTED))
+                .alignment(Alignment::Center)
+                .wrap(Wrap { trim: true });
+            frame.render_widget(p, inner);
+        }
+        LyricsState::Plain(lines) => {
+            let rendered: Vec<Line> = lines
+                .iter()
+                .skip(app.lyrics_scroll)
+                .map(|l| Line::from(Span::styled(l, Style::default().fg(TEXT))))
+                .collect();
+            frame.render_widget(Paragraph::new(rendered).wrap(Wrap { trim: false }), inner);
+        }
+        LyricsState::Synced(lines) => {
+            let active = active_lyric_index(lines, pos_ms);
+            let height = inner.height as usize;
+            let focus_line = active.unwrap_or(app.lyrics_scroll);
+            let start = focus_line.saturating_sub(height / 2);
+
+            let rendered: Vec<Line> = lines
+                .iter()
+                .enumerate()
+                .skip(start)
+                .take(height)
+                .map(|(i, l)| {
+                    let style = if active == Some(i) {
+                        Style::default().fg(GREEN).add_modifier(Modifier::BOLD)
+                    } else if active.is_some_and(|a| i < a) {
+                        Style::default().fg(MUTED)
+                    } else {
+                        Style::default().fg(TEXT)
+                    };
+                    Line::from(Span::styled(
+                        if l.text.is_empty() { "···" } else { &l.text },
+                        style,
+                    ))
+                })
+                .collect();
+
+            let p = Paragraph::new(rendered).alignment(Alignment::Center);
+            frame.render_widget(p, inner);
+        }
+    }
+}
+
+fn render_queue(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
+    let cur = app.queue.current_pos;
+    let items: Vec<ListItem> = app
+        .queue
+        .ordered_tracks()
+        .into_iter()
+        .map(|(pos, t)| {
+            let is_cur = cur == Some(pos);
+            let prefix = if is_cur { "♪ " } else { "  " };
+            let style = if is_cur {
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(TEXT)
+            };
+            ListItem::new(Line::from(Span::styled(
+                format!(
+                    "{prefix}{} — {}  [{}]",
+                    t.title,
+                    t.artist,
+                    format_ms(t.duration_ms as u64)
+                ),
+                style,
+            )))
+        })
+        .collect();
+
+    let list = List::new(items)
+        .block(panel_block("Queue (Enter to play, d to remove)", focused))
+        .highlight_style(
+            Style::default()
+                .bg(SURFACE)
+                .fg(GREEN)
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("▸ ");
+    let mut state = ListState::default();
+    if !app.queue.order.is_empty() {
+        state.select(Some(app.track_idx.min(app.queue.order.len() - 1)));
+    }
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
+fn render_devices(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
+    let items: Vec<ListItem> = app
+        .devices
+        .iter()
+        .map(|d| {
+            let active = d.id == app.active_device_id;
+            let marker = if active { "● " } else { "○ " };
+            let style = if active {
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(TEXT)
+            };
+            ListItem::new(Line::from(Span::styled(
+                format!("{marker}{}  [{}]", d.label, d.backend),
+                style,
+            )))
+        })
+        .collect();
+
+    let list = List::new(items)
+        .block(panel_block(
+            "Local Audio Output Devices (in-TUI playback only)",
+            focused,
+        ))
+        .highlight_style(
+            Style::default()
+                .bg(SURFACE)
+                .fg(GREEN)
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("▸ ");
+    let mut state = ListState::default();
+    if !app.devices.is_empty() {
+        state.select(Some(app.device_idx));
+    }
+    frame.render_stateful_widget(list, area, &mut state);
+}
+
+fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
+    let block = panel_block("Now Playing", false);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .split(inner);
+
+    let (title, artist) = match app.queue.current_track() {
+        Some(t) => (t.title.as_str(), t.artist.as_str()),
+        None => ("Nothing playing", "Select a track and press Enter"),
+    };
+    let play_icon = if app.is_loading_track {
+        "◌"
+    } else if app.is_playing {
+        "▶"
+    } else {
+        "⏸"
+    };
+    let shuffle = if app.queue.shuffle { "SHF" } else { "shf" };
+    let repeat = match app.queue.repeat {
+        RepeatMode::Off => "rpt",
+        RepeatMode::All => "RPT",
+        RepeatMode::One => "RPT1",
+    };
+
+    let top = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Min(20), Constraint::Length(28)])
+        .split(rows[0]);
+
+    let info = Paragraph::new(Line::from(vec![
+        Span::styled(format!("{play_icon} "), Style::default().fg(GREEN).add_modifier(Modifier::BOLD)),
+        Span::styled(title, Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
+        Span::styled(format!("  —  {artist}"), Style::default().fg(MUTED)),
+    ]));
+    frame.render_widget(info, top[0]);
+
+    let badges = Paragraph::new(Line::from(vec![
+        Span::styled(
+            format!("{shuffle} "),
+            Style::default().fg(if app.queue.shuffle { GREEN } else { MUTED }),
+        ),
+        Span::styled(
+            format!("{repeat}  "),
+            Style::default().fg(if app.queue.repeat != RepeatMode::Off {
+                GREEN
+            } else {
+                MUTED
+            }),
+        ),
+        Span::styled(format!("VOL {:>3}%", app.volume), Style::default().fg(TEXT)),
+    ]))
+    .alignment(Alignment::Right);
+    frame.render_widget(badges, top[1]);
+
+    let pos = app.live_position_ms();
+    let dur = app.duration_ms.max(1);
+    let ratio = (pos as f64 / dur as f64).clamp(0.0, 1.0);
+    let label = format!("{} / {}", format_ms(pos), format_ms(app.duration_ms));
+    let gauge = Gauge::default()
+        .ratio(ratio)
+        .label(label)
+        .gauge_style(Style::default().fg(GREEN).bg(SURFACE))
+        .style(Style::default().fg(TEXT));
+    frame.render_widget(gauge, rows[1]);
+
+    let status_color = if app.status_is_error {
+        Color::LightRed
+    } else {
+        MUTED
+    };
+    let status = Paragraph::new(Line::from(vec![
+        Span::styled(&app.status, Style::default().fg(status_color)),
+        Span::styled(
+            "   │  Space:Play  n/p:Skip  s:Shuffle  r:Repeat  ?:Help  q:Quit",
+            Style::default().fg(BORDER_DIM),
+        ),
+    ]));
+    frame.render_widget(status, rows[2]);
+}
+
+fn render_help_modal(frame: &mut Frame, area: Rect) {
+    let w = 58.min(area.width.saturating_sub(4));
+    let h = 18.min(area.height.saturating_sub(4));
+    let rect = Rect::new(
+        area.x + (area.width.saturating_sub(w)) / 2,
+        area.y + (area.height.saturating_sub(h)) / 2,
+        w,
+        h,
+    );
+    frame.render_widget(Clear, rect);
+
+    let text = vec![
+        Line::from(Span::styled("Navigation", Style::default().fg(GREEN).add_modifier(Modifier::BOLD))),
+        Line::from("  h / l / Tab        Switch sidebar / main pane"),
+        Line::from("  j / k / ↑ / ↓      Move selection"),
+        Line::from("  Enter              Open playlist / play track / pick device"),
+        Line::from("  1..5               Tracks / Search / Lyrics / Queue / Devices"),
+        Line::from("  /                  Search (press t to switch tab)"),
+        Line::from(""),
+        Line::from(Span::styled("Playback", Style::default().fg(GREEN).add_modifier(Modifier::BOLD))),
+        Line::from("  Space              Play / Pause"),
+        Line::from("  n / p              Next / Previous track"),
+        Line::from("  [ / ]              Seek -5s / +5s"),
+        Line::from("  - / +              Volume -5% / +5%"),
+        Line::from("  s / r              Toggle Shuffle / Cycle Repeat"),
+        Line::from("  a / d              Queue track / Remove from queue"),
+        Line::from("  L                  Save track to Liked Songs"),
+        Line::from("  ? / Esc / q        Close help / Quit"),
+    ];
+    let p = Paragraph::new(text)
+        .block(panel_block("synthTUI Keybindings", true))
+        .style(Style::default().fg(TEXT).bg(SURFACE));
+    frame.render_widget(p, rect);
+}
+
+fn panel_block<'a>(title: &'a str, focused: bool) -> Block<'a> {
+    Block::default()
+        .title(format!(" {title} "))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(if focused { GREEN } else { BORDER_DIM }))
+        .style(Style::default().bg(BG))
+}
