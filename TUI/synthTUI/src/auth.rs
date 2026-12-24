@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    process::Command,
+    process::{Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -82,7 +82,12 @@ fn generate_state() -> String {
 }
 
 pub fn open_browser(url: &str) {
-    let _ = Command::new("xdg-open").arg(url).spawn();
+    let _ = Command::new("xdg-open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 pub fn build_authorize_url(client_id: &str, redirect_uri: &str, challenge: &str, state: &str) -> String {
@@ -136,6 +141,7 @@ pub async fn login_web_api(config: &Config) -> Result<StoredToken> {
     println!("\n[Web API login] Opening browser for Spotify authorization...");
     println!("If it doesn't open, visit:\n{auth_url}\n");
     open_browser(&auth_url);
+    println!("Waiting for approval on {redirect_uri} (Ctrl+C to cancel)...");
 
     let code = wait_for_oauth_code(&listener, &state).await?;
     let http = reqwest::Client::new();
