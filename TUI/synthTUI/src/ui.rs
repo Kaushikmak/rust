@@ -32,48 +32,95 @@ const CRAYON_PALETTE: [(u8, u8, u8); 6] = [
     (238, 214, 146), // butter
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RootLayout {
+    header: Rect,
+    sidebar: Option<Rect>,
+    main: Option<Rect>,
+    now_playing: Rect,
+}
+
+fn compute_layout(area: Rect, soloist_logged_in: bool, focus: Focus) -> RootLayout {
+    let wanted_np = if soloist_logged_in { 5 } else { 6 };
+    let header_h = if area.height < 14 { 2 } else { 3 }.min(area.height);
+    let remaining = area.height.saturating_sub(header_h);
+    let body_min = if remaining >= 3 { 3 } else { 0 };
+    let np_h = wanted_np.min(remaining.saturating_sub(body_min));
+
+    let root = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(header_h),
+            Constraint::Min(body_min),
+            Constraint::Length(np_h),
+        ])
+        .split(area);
+
+    let (sidebar, main) = if area.width < 72 {
+        match focus {
+            Focus::Sidebar => (Some(root[1]), None),
+            Focus::Main => (None, Some(root[1])),
+        }
+    } else {
+        let sidebar_w = ((area.width as u32 * 24) / 100).clamp(20, 32) as u16;
+        let body = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Length(sidebar_w), Constraint::Min(10)])
+            .split(root[1]);
+        (Some(body[0]), Some(body[1]))
+    };
+
+    RootLayout {
+        header: root[0],
+        sidebar,
+        main,
+        now_playing: root[2],
+    }
+}
+
+fn header_titles(width: u16) -> ([&'static str; 5], &'static str) {
+    if width >= 58 {
+        (
+            ["1 Tracks", "2 Search", "3 Lyrics", "4 Queue", "5 Devices"],
+            " │ ",
+        )
+    } else if width >= 34 {
+        (["1 Trk", "2 Srch", "3 Lyr", "4 Que", "5 Dev"], " │ ")
+    } else {
+        (["1", "2", "3", "4", "5"], "│")
+    }
+}
+
 pub fn render(frame: &mut Frame, app: &App) {
     let area = frame.area();
     frame.render_widget(Block::default().style(Style::default().bg(BG)), area);
 
-    let now_playing_height = if app.soloist_logged_in { 5 } else { 6 };
-    let root = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(3),
-            Constraint::Min(8),
-            Constraint::Length(now_playing_height),
-        ])
-        .split(area);
+    let layout = compute_layout(area, app.soloist_logged_in, app.focus);
 
     // Paint the dreamy pastel crayon aurora & equalizer across the entire app behind all panes.
-    render_full_visualizer(frame.buffer_mut(), area, app, root[2].y);
+    render_full_visualizer(frame.buffer_mut(), area, app, layout.now_playing.y);
 
-    render_header(frame, app, root[0]);
+    render_header_into(frame, app.view, layout.header);
 
-    let body = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(26), Constraint::Percentage(74)])
-        .split(root[1]);
-
-    render_sidebar(frame, app, body[0]);
-    render_main(frame, app, body[1]);
-    render_now_playing(frame, app, root[2]);
+    if let Some(sidebar_area) = layout.sidebar {
+        render_sidebar(frame, app, sidebar_area);
+    }
+    if let Some(main_area) = layout.main {
+        render_main(frame, app, main_area);
+    }
+    render_now_playing(frame, app, layout.now_playing);
 
     if app.show_help {
         render_help_modal(frame, area);
     }
 }
 
-fn render_header(frame: &mut Frame, app: &App, area: Rect) {
-    let titles = [
-        "1 Tracks",
-        "2 Search",
-        "3 Lyrics",
-        "4 Queue",
-        "5 Devices",
-    ];
-    let selected = match app.view {
+fn render_header_into(frame: &mut Frame, view: View, area: Rect) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let (titles, divider) = header_titles(area.width);
+    let selected = match view {
         View::Tracks => 0,
         View::Search => 1,
         View::Lyrics => 2,
@@ -81,33 +128,15 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
         View::Devices => 4,
     };
 
-    let chunks = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Length(22), Constraint::Min(30), Constraint::Length(24)])
-        .split(area);
-
-    let brand = Paragraph::new(Line::from(vec![
-        Span::styled("● ", Style::default().fg(GREEN).add_modifier(Modifier::BOLD)),
-        Span::styled("synthTUI", Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
-    ]))
-    .block(panel_block("Spotify Soloist", false));
-    frame.render_widget(brand, chunks[0]);
-
-    let tabs = Tabs::new(titles)
+    let mut tabs = Tabs::new(titles)
         .select(selected)
         .style(Style::default().fg(MUTED))
         .highlight_style(Style::default().fg(GREEN).add_modifier(Modifier::BOLD))
-        .divider(" │ ")
-        .block(panel_block("Views", false));
-    frame.render_widget(tabs, chunks[1]);
-
-    let user = Paragraph::new(Line::from(Span::styled(
-        &app.user_name,
-        Style::default().fg(TEXT),
-    )))
-    .alignment(Alignment::Right)
-    .block(panel_block("Account", false));
-    frame.render_widget(user, chunks[2]);
+        .divider(divider);
+    if area.height >= 3 {
+        tabs = tabs.block(panel_block("Views", false));
+    }
+    frame.render_widget(tabs, area);
 }
 
 fn render_sidebar(frame: &mut Frame, app: &App, area: Rect) {
@@ -233,6 +262,9 @@ fn render_main(frame: &mut Frame, app: &App, area: Rect) {
 
 fn render_tracks(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
     let current_id = app.queue.current_track().map(|t| t.id.as_str());
+    let wide = area.width >= 82;
+    let medium = !wide && area.width >= 52;
+
     let rows: Vec<Row> = app
         .tracks
         .iter()
@@ -249,42 +281,57 @@ fn render_tracks(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
             } else {
                 Style::default().fg(TEXT)
             };
-            Row::new(vec![
-                num,
-                t.title.clone(),
-                t.artist.clone(),
-                t.album.clone(),
-                format_ms(t.duration_ms as u64),
-            ])
-            .style(title_style)
+            let dur = format_ms(t.duration_ms as u64);
+            let cells = if wide {
+                vec![num, t.title.clone(), t.artist.clone(), t.album.clone(), dur]
+            } else if medium {
+                vec![num, t.title.clone(), t.artist.clone(), dur]
+            } else {
+                vec![t.title.clone(), dur]
+            };
+            Row::new(cells).style(title_style)
         })
         .collect();
 
-    let header = Row::new(vec!["#", "Title", "Artist", "Album", "Time"]).style(
-        Style::default()
-            .fg(MUTED)
-            .add_modifier(Modifier::BOLD),
-    );
+    let header_style = Style::default().fg(MUTED).add_modifier(Modifier::BOLD);
+    let (header, widths): (Row, Vec<Constraint>) = if wide {
+        (
+            Row::new(vec!["#", "Title", "Artist", "Album", "Time"]).style(header_style),
+            vec![
+                Constraint::Length(4),
+                Constraint::Percentage(34),
+                Constraint::Percentage(26),
+                Constraint::Percentage(26),
+                Constraint::Length(6),
+            ],
+        )
+    } else if medium {
+        (
+            Row::new(vec!["#", "Title", "Artist", "Time"]).style(header_style),
+            vec![
+                Constraint::Length(4),
+                Constraint::Percentage(52),
+                Constraint::Percentage(34),
+                Constraint::Length(6),
+            ],
+        )
+    } else {
+        (
+            Row::new(vec!["Title", "Time"]).style(header_style),
+            vec![Constraint::Min(10), Constraint::Length(6)],
+        )
+    };
 
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(4),
-            Constraint::Percentage(34),
-            Constraint::Percentage(26),
-            Constraint::Percentage(26),
-            Constraint::Length(6),
-        ],
-    )
-    .header(header)
-    .block(panel_block(&app.tracks_title, focused))
-    .row_highlight_style(
-        Style::default()
-            .bg(SURFACE)
-            .fg(GREEN)
-            .add_modifier(Modifier::BOLD),
-    )
-    .highlight_symbol("▸ ");
+    let table = Table::new(rows, widths)
+        .header(header)
+        .block(panel_block(&app.tracks_title, focused))
+        .row_highlight_style(
+            Style::default()
+                .bg(SURFACE)
+                .fg(GREEN)
+                .add_modifier(Modifier::BOLD),
+        )
+        .highlight_symbol("▸ ");
 
     let mut state = TableState::default();
     if !app.tracks.is_empty() {
@@ -573,49 +620,80 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
         RepeatMode::One => "RPT1",
     };
 
-    let top = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(20), Constraint::Length(42)])
-        .split(top_row);
+    let info_spans = if inner.width >= 50 {
+        vec![
+            Span::styled(
+                format!("{play_icon} "),
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(title, Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  —  {artist}"), Style::default().fg(MUTED)),
+        ]
+    } else {
+        vec![
+            Span::styled(
+                format!("{play_icon} "),
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(title, Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
+        ]
+    };
 
-    let info = Paragraph::new(Line::from(vec![
-        Span::styled(format!("{play_icon} "), Style::default().fg(GREEN).add_modifier(Modifier::BOLD)),
-        Span::styled(title, Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
-        Span::styled(format!("  —  {artist}"), Style::default().fg(MUTED)),
-    ]));
-    frame.render_widget(info, top[0]);
+    let (badge_w, show_status_badges, show_quality) = if inner.width >= 74 {
+        (42.min(inner.width / 2), true, true)
+    } else if inner.width >= 50 {
+        (20, true, false)
+    } else if inner.width >= 34 {
+        (9, false, false)
+    } else {
+        (0, false, false)
+    };
 
-    let mut badge_spans = Vec::new();
-    if !app.soloist_logged_in {
+    if badge_w > 0 {
+        let top = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([Constraint::Min(10), Constraint::Length(badge_w)])
+            .split(top_row);
+        frame.render_widget(Paragraph::new(Line::from(info_spans)), top[0]);
+
+        let mut badge_spans = Vec::new();
+        if show_quality {
+            if !app.soloist_logged_in {
+                badge_spans.push(Span::styled(
+                    "PAIR NEEDED  ",
+                    Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+                ));
+            } else if let Some(q) = &app.audio_quality {
+                badge_spans.push(Span::styled(
+                    format!("{}  ", q.replace('_', " ").to_uppercase()),
+                    Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+                ));
+            }
+        }
+        if show_status_badges {
+            badge_spans.push(Span::styled(
+                format!("{shuffle} "),
+                Style::default().fg(if app.queue.shuffle { GREEN } else { MUTED }),
+            ));
+            badge_spans.push(Span::styled(
+                format!("{repeat}  "),
+                Style::default().fg(if app.queue.repeat != RepeatMode::Off {
+                    GREEN
+                } else {
+                    MUTED
+                }),
+            ));
+        }
         badge_spans.push(Span::styled(
-            "PAIR NEEDED  ",
-            Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+            format!("VOL {:>3}%", app.volume),
+            Style::default().fg(TEXT),
         ));
-    } else if let Some(q) = &app.audio_quality {
-        badge_spans.push(Span::styled(
-            format!("{}  ", q.replace('_', " ").to_uppercase()),
-            Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
-        ));
+
+        let badges = Paragraph::new(Line::from(badge_spans)).alignment(Alignment::Right);
+        frame.render_widget(badges, top[1]);
+    } else {
+        frame.render_widget(Paragraph::new(Line::from(info_spans)), top_row);
     }
-    badge_spans.push(Span::styled(
-        format!("{shuffle} "),
-        Style::default().fg(if app.queue.shuffle { GREEN } else { MUTED }),
-    ));
-    badge_spans.push(Span::styled(
-        format!("{repeat}  "),
-        Style::default().fg(if app.queue.repeat != RepeatMode::Off {
-            GREEN
-        } else {
-            MUTED
-        }),
-    ));
-    badge_spans.push(Span::styled(
-        format!("VOL {:>3}%", app.volume),
-        Style::default().fg(TEXT),
-    ));
-
-    let badges = Paragraph::new(Line::from(badge_spans)).alignment(Alignment::Right);
-    frame.render_widget(badges, top[1]);
 
     if let Some(banner_area) = banner_row {
         let banner = Paragraph::new(Line::from(vec![
@@ -639,13 +717,19 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
     } else {
         STATUS_TEXT
     };
-    let status = Paragraph::new(Line::from(vec![
-        Span::styled(&app.status, Style::default().fg(status_color)),
-        Span::styled(
+    let mut status_spans = vec![Span::styled(&app.status, Style::default().fg(status_color))];
+    if inner.width >= 100 {
+        status_spans.push(Span::styled(
             "   │  Space:Play  n/p:Skip  s:Shuffle  r:Repeat  ?:Help  q:Quit",
             Style::default().fg(MUTED),
-        ),
-    ]));
+        ));
+    } else if inner.width >= 66 {
+        status_spans.push(Span::styled(
+            "  │ Space n/p ? q",
+            Style::default().fg(MUTED),
+        ));
+    }
+    let status = Paragraph::new(Line::from(status_spans));
     frame.render_widget(status, status_row);
 }
 
@@ -882,6 +966,9 @@ fn smooth_heights(raw: &[f32]) -> Vec<f32> {
 fn render_help_modal(frame: &mut Frame, area: Rect) {
     let w = 58.min(area.width.saturating_sub(4));
     let h = 18.min(area.height.saturating_sub(4));
+    if w == 0 || h == 0 {
+        return;
+    }
     let rect = Rect::new(
         area.x + (area.width.saturating_sub(w)) / 2,
         area.y + (area.height.saturating_sub(h)) / 2,
@@ -971,6 +1058,48 @@ mod tests {
             assert!(ch <= 6, "compact cover height {ch} exceeded 6 for ({w}, {h})");
             assert!(cw <= w - 2, "width {cw} exceeded inner width {}", w - 2);
             assert!(ch + 2 <= h - 5, "cover height {} left too few library rows for {h}", ch + 2);
+        }
+    }
+
+    #[test]
+    fn responsive_layout_and_clean_header() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        assert_eq!(header_titles(80).0[0], "1 Tracks");
+        assert_eq!(header_titles(48).0[0], "1 Trk");
+        assert_eq!(header_titles(28).0[0], "1");
+
+        for (w, h) in [(36, 12), (64, 24), (96, 28), (180, 45)] {
+            let area = Rect::new(0, 0, w, h);
+            for logged_in in [false, true] {
+                for focus in [Focus::Sidebar, Focus::Main] {
+                    let layout = compute_layout(area, logged_in, focus);
+                    if w < 72 {
+                        assert_ne!(layout.sidebar.is_some(), layout.main.is_some());
+                    } else {
+                        let sb = layout.sidebar.expect("sidebar shown on wide screens");
+                        let mn = layout.main.expect("main shown on wide screens");
+                        assert!((20..=32).contains(&sb.width), "sidebar width {} out of range", sb.width);
+                        assert_eq!(sb.width + mn.width, w);
+                    }
+                    assert!(layout.header.height <= h);
+                    assert!(layout.header.height + layout.now_playing.height <= h);
+
+                    let mut term = Terminal::new(TestBackend::new(w, h)).expect("test terminal");
+                    term.draw(|f| {
+                        render_header_into(f, View::Tracks, layout.header);
+                        render_help_modal(f, area);
+                    })
+                    .expect("render header & modal");
+                    let buf = term.backend().buffer();
+                    let top_text: String = (0..layout.header.height)
+                        .flat_map(|y| (0..w).map(move |x| buf[(x, y)].symbol()))
+                        .collect();
+                    assert!(!top_text.contains("Account"), "Account leaked into header at {w}x{h}");
+                    assert!(!top_text.contains("synthTUI"), "synthTUI leaked into header at {w}x{h}");
+                    assert!(!top_text.contains("Spotify Soloist"), "Spotify Soloist leaked into header at {w}x{h}");
+                }
+            }
         }
     }
 }

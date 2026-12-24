@@ -126,15 +126,6 @@ impl SpotifyClient {
         serde_json::from_str(&text).context("invalid Spotify JSON response")
     }
 
-    pub async fn me_display_name(&self) -> Result<String> {
-        let json = self.request_json(Method::GET, &format!("{API_BASE}/me")).await?;
-        Ok(json["display_name"]
-            .as_str()
-            .or_else(|| json["id"].as_str())
-            .unwrap_or("Spotify User")
-            .to_string())
-    }
-
     pub async fn playlists(&self) -> Result<Vec<PlaylistSummary>> {
         let mut out = vec![PlaylistSummary {
             id: "__liked__".to_string(),

@@ -38,7 +38,6 @@ pub enum SearchTab {
 }
 
 pub enum AppMessage {
-    ProfileLoaded(String),
     PlaylistsLoaded(Vec<PlaylistSummary>),
     TracksLoaded { title: String, tracks: Vec<Track> },
     SearchLoaded(SearchResults),
@@ -54,7 +53,6 @@ pub struct App {
     pub player: PlayerEngine,
     pub msg_tx: mpsc::UnboundedSender<AppMessage>,
 
-    pub user_name: String,
     pub focus: Focus,
     pub view: View,
     pub show_help: bool,
@@ -136,7 +134,6 @@ impl App {
             spotify,
             player,
             msg_tx,
-            user_name: "Connecting...".to_string(),
             focus: Focus::Sidebar,
             view: View::Tracks,
             show_help: false,
@@ -183,14 +180,6 @@ impl App {
         let spotify = self.spotify.clone();
         let tx = self.msg_tx.clone();
         tokio::spawn(async move {
-            match spotify.me_display_name().await {
-                Ok(name) => {
-                    let _ = tx.send(AppMessage::ProfileLoaded(name));
-                }
-                Err(e) => {
-                    let _ = tx.send(AppMessage::Error(format!("Profile error: {e}")));
-                }
-            }
             match spotify.playlists().await {
                 Ok(list) => {
                     let _ = tx.send(AppMessage::PlaylistsLoaded(list));
@@ -242,9 +231,6 @@ impl App {
 
     pub fn handle_app_message(&mut self, msg: AppMessage) {
         match msg {
-            AppMessage::ProfileLoaded(name) => {
-                self.user_name = name;
-            }
             AppMessage::PlaylistsLoaded(list) => {
                 self.playlists = list;
                 self.sidebar_idx = self.sidebar_idx.min(self.playlists.len().saturating_sub(1));
