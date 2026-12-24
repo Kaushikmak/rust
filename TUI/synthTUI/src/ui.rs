@@ -45,6 +45,9 @@ pub fn render(frame: &mut Frame, app: &App) {
         ])
         .split(area);
 
+    // Paint the dreamy pastel crayon aurora & equalizer across the entire app behind all panes.
+    render_full_visualizer(frame.buffer_mut(), area, app, root[2].y);
+
     render_header(frame, app, root[0]);
 
     let body = Layout::default()
@@ -446,9 +449,6 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    // Paint the soft pastel crayon visualizer directly behind all text.
-    render_visualizer_bg(frame.buffer_mut(), inner, app);
-
     let (top_row, banner_row, gauge_row, status_row) = if app.soloist_logged_in {
         let rows = Layout::default()
             .direction(Direction::Vertical)
@@ -566,52 +566,109 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_widget(status, status_row);
 }
 
-fn render_visualizer_bg(buf: &mut Buffer, inner: Rect, app: &App) {
-    if inner.width == 0 || inner.height == 0 {
+fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_top: u16) {
+    if area.width == 0 || area.height == 0 {
         return;
     }
+    let playing = app.is_playing && !app.is_loading_track;
+    let pos_ms = app.live_position_ms();
+    let t = pos_ms as f32 / 1000.0;
     let seed = app
         .queue
         .current_track()
-        .map(|t| track_seed(&t.id, &t.title))
+        .map(|tr| track_seed(&tr.id, &tr.title))
         .unwrap_or(0);
-    let heights = visualizer_heights(
-        inner.width as usize,
-        app.live_position_ms(),
-        seed,
-        app.volume,
-        app.is_playing && !app.is_loading_track,
-    );
-    let rows = inner.height as f32;
+    let heights = visualizer_heights(area.width as usize, pos_ms, seed, app.volume, playing);
+
+    let bottom_y = area.y + area.height;
+    let np_top = now_playing_top.clamp(area.y, bottom_y);
+    let np_inner_top = np_top.saturating_add(1);
+    let np_inner_bottom = bottom_y.saturating_sub(1);
+    let np_inner_rows = np_inner_bottom.saturating_sub(np_inner_top).max(1) as f32;
+    let full_rows = area.height as f32;
+    let color_drift = if playing { t * 0.035 } else { 0.0 };
     const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    const COOL_MIST: (u8, u8, u8) = (176, 202, 234);
 
     for (dx, h) in heights.into_iter().enumerate() {
-        let u = if inner.width > 1 {
-            dx as f32 / (inner.width - 1) as f32
+        let u = if area.width > 1 {
+            dx as f32 / (area.width - 1) as f32
         } else {
             0.5
         };
-        let crayon = sample_crayon(u);
-        let body_bg = blend_rgb(BG_RGB, crayon, 0.25);
-        let peak_bg = blend_rgb(BG_RGB, crayon, 0.39);
-        let peak_fg = blend_rgb(BG_RGB, crayon, 0.44);
-        let fill_rows = (h * rows).clamp(0.0, rows);
+        let base_crayon = sample_crayon(u + color_drift);
+        let fill_full = (h * full_rows).clamp(0.0, full_rows);
+        let fill_np = (h * np_inner_rows).clamp(0.0, np_inner_rows);
 
-        for dy in 0..inner.height {
-            let row_from_bottom = (inner.height - 1 - dy) as f32;
-            let cell = &mut buf[(inner.x + dx as u16, inner.y + dy)];
-            if fill_rows >= row_from_bottom + 1.0 {
-                let is_top = fill_rows < row_from_bottom + 1.35;
-                cell.set_bg(if is_top { peak_bg } else { body_bg });
-            } else if fill_rows > row_from_bottom {
-                let frac = fill_rows - row_from_bottom;
-                let idx = ((frac * BLOCKS.len() as f32).floor() as usize).min(BLOCKS.len() - 1);
-                cell.set_char(BLOCKS[idx]);
-                cell.set_fg(peak_fg);
-                cell.set_bg(blend_rgb(BG_RGB, crayon, 0.10));
+        for dy in 0..area.height {
+            let y = area.y + dy;
+            let v = if area.height > 1 {
+                dy as f32 / (area.height - 1) as f32
+            } else {
+                1.0
+            };
+            // Subtle vertical warmth shift: cooler/airier near the top, richer near the bottom.
+            let cool_mix = 0.22 * (1.0 - v);
+            let crayon = lerp_rgb(base_crayon, COOL_MIST, cool_mix);
+            let cell = &mut buf[(area.x + dx as u16, y)];
+
+            if y < np_top {
+                // Upper app canvas: whisper-soft aurora wash + faint rising equalizer glow (never touches char).
+                let row_from_bottom = (np_top - 1 - y) as f32;
+                let wave = 0.5 + 0.5 * (u * 5.0 - t * 0.45 + v * 3.5).sin();
+                let alpha = upper_zone_alpha(fill_full, row_from_bottom, wave, playing);
+                cell.set_bg(blend_rgb(BG_RGB, crayon, alpha));
+            } else if y < np_inner_top || y >= np_inner_bottom {
+                // Now Playing border rows: soft pastel bg only so border lines remain crisp.
+                let border_alpha = if playing { 0.14 } else { 0.03 };
+                cell.set_bg(blend_rgb(BG_RGB, crayon, border_alpha));
+            } else {
+                // Now Playing interior: richer cozy crayon equalizer with halo mist and fractional crests.
+                let row_from_bottom = (np_inner_bottom - 1 - y) as f32;
+                if !playing {
+                    if row_from_bottom < 0.5 {
+                        cell.set_char('▁');
+                        cell.set_fg(blend_rgb(BG_RGB, crayon, 0.20));
+                        cell.set_bg(blend_rgb(BG_RGB, crayon, 0.05));
+                    } else {
+                        cell.set_bg(blend_rgb(BG_RGB, crayon, 0.03));
+                    }
+                } else if fill_np >= row_from_bottom + 1.0 {
+                    let is_top = fill_np < row_from_bottom + 1.35;
+                    cell.set_bg(blend_rgb(BG_RGB, crayon, if is_top { 0.36 } else { 0.24 }));
+                } else if fill_np > row_from_bottom {
+                    let frac = fill_np - row_from_bottom;
+                    let idx = ((frac * BLOCKS.len() as f32).floor() as usize).min(BLOCKS.len() - 1);
+                    cell.set_char(BLOCKS[idx]);
+                    cell.set_fg(blend_rgb(BG_RGB, crayon, 0.42));
+                    cell.set_bg(blend_rgb(BG_RGB, crayon, 0.12));
+                } else if row_from_bottom < fill_np + 0.85 {
+                    // Soft halo mist row just above each bar crest.
+                    cell.set_bg(blend_rgb(BG_RGB, crayon, 0.14));
+                } else {
+                    cell.set_bg(blend_rgb(BG_RGB, crayon, 0.07));
+                }
             }
         }
     }
+}
+
+fn upper_zone_alpha(fill_full: f32, row_from_bottom: f32, ambient_wave: f32, playing: bool) -> f32 {
+    if !playing {
+        return 0.03;
+    }
+    let ambient = 0.04 + 0.045 * ambient_wave.clamp(0.0, 1.0);
+    let glow = if fill_full >= row_from_bottom {
+        let closeness = (1.0 - (fill_full - row_from_bottom) / (fill_full + 1.0)).clamp(0.0, 1.0);
+        0.035 + 0.04 * closeness
+    } else if row_from_bottom < fill_full + 2.0 {
+        // Soft crest mist fading upward
+        let fade = 1.0 - (row_from_bottom - fill_full) / 2.0;
+        0.055 * fade.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (ambient + glow).clamp(0.0, 0.16)
 }
 
 fn render_progress_line(buf: &mut Buffer, area: Rect, pos_ms: u64, duration_ms: u64) {
@@ -647,22 +704,24 @@ fn render_progress_line(buf: &mut Buffer, area: Rect, pos_ms: u64, duration_ms: 
     }
 }
 
+fn lerp_rgb(c0: (u8, u8, u8), c1: (u8, u8, u8), t: f32) -> (u8, u8, u8) {
+    let a = t.clamp(0.0, 1.0);
+    let lerp = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * a).round() as u8 };
+    (lerp(c0.0, c1.0), lerp(c0.1, c1.1), lerp(c0.2, c1.2))
+}
+
 fn blend_rgb(base: (u8, u8, u8), tint: (u8, u8, u8), alpha: f32) -> Color {
-    let a = alpha.clamp(0.0, 1.0);
-    let mix = |b: u8, t: u8| -> u8 { (b as f32 * (1.0 - a) + t as f32 * a).round() as u8 };
-    Color::Rgb(mix(base.0, tint.0), mix(base.1, tint.1), mix(base.2, tint.2))
+    let (r, g, b) = lerp_rgb(base, tint, alpha);
+    Color::Rgb(r, g, b)
 }
 
 fn sample_crayon(t: f32) -> (u8, u8, u8) {
-    let max_idx = (CRAYON_PALETTE.len() - 1) as f32;
-    let scaled = t.clamp(0.0, 1.0) * max_idx;
-    let i0 = scaled.floor() as usize;
-    let i1 = (i0 + 1).min(CRAYON_PALETTE.len() - 1);
-    let frac = scaled - i0 as f32;
-    let c0 = CRAYON_PALETTE[i0];
-    let c1 = CRAYON_PALETTE[i1];
-    let lerp = |a: u8, b: u8| -> u8 { (a as f32 + (b as f32 - a as f32) * frac).round() as u8 };
-    (lerp(c0.0, c1.0), lerp(c0.1, c1.1), lerp(c0.2, c1.2))
+    let len = CRAYON_PALETTE.len();
+    let wrapped = t.rem_euclid(1.0) * len as f32;
+    let i0 = wrapped.floor() as usize % len;
+    let i1 = (i0 + 1) % len;
+    let frac = wrapped - wrapped.floor();
+    lerp_rgb(CRAYON_PALETTE[i0], CRAYON_PALETTE[i1], frac)
 }
 
 fn track_seed(id: &str, title: &str) -> u64 {
@@ -686,7 +745,7 @@ fn visualizer_heights(
         return Vec::new();
     }
     if !playing {
-        return vec![0.04; cols];
+        return vec![0.045; cols];
     }
     let vol_scale = 0.45 + 0.55 * (volume.min(100) as f32 / 100.0);
     let t = position_ms as f32 / 1000.0;
@@ -694,20 +753,45 @@ fn visualizer_heights(
     let s2 = (((seed >> 8) & 0xFF) as f32) * 0.047;
     let s3 = (((seed >> 16) & 0xFF) as f32) * 0.019;
 
-    (0..cols)
+    let raw: Vec<f32> = (0..cols)
         .map(|i| {
             let x = if cols > 1 {
                 i as f32 / (cols - 1) as f32
             } else {
                 0.5
             };
-            let env = 0.65 + 0.35 * (x * std::f32::consts::PI).sin();
-            let w1 = (x * 11.0 + t * 3.1 + s1).sin() * 0.5 + 0.5;
-            let w2 = (x * 23.0 - t * 4.7 + s2).sin() * 0.5 + 0.5;
-            let w3 = (x * 7.0 + t * 1.9 + s3).cos() * 0.5 + 0.5;
-            let beat = (t * 2.1 + s1).sin().abs().powf(1.6);
-            let raw = 0.14 + (0.42 * w1 + 0.28 * w2 + 0.18 * w3) * (0.62 + 0.38 * beat);
-            (raw * env * vol_scale).clamp(0.0, 1.0)
+            // Multi-lobe bass/mid/treble spectrum envelope for a musical silhouette.
+            let bass = 0.28 * (-((x - 0.18) / 0.18).powi(2)).exp();
+            let mid = 0.36 * (-((x - 0.50) / 0.24).powi(2)).exp();
+            let treble = 0.26 * (-((x - 0.82) / 0.18).powi(2)).exp();
+            let env = (0.52 + 0.48 * (bass + mid + treble) / 0.40).clamp(0.52, 1.0);
+            let w1 = (x * 9.0 + t * 2.8 + s1).sin() * 0.5 + 0.5;
+            let w2 = (x * 19.0 - t * 4.1 + s2).sin() * 0.5 + 0.5;
+            let w3 = (x * 5.5 + t * 1.6 + s3).cos() * 0.5 + 0.5;
+            let beat = (t * 2.0 + s1).sin().abs().powf(1.5);
+            let val = 0.16 + (0.44 * w1 + 0.26 * w2 + 0.18 * w3) * (0.64 + 0.36 * beat);
+            (val * env * vol_scale).clamp(0.0, 1.0)
+        })
+        .collect();
+
+    smooth_heights(&raw)
+}
+
+fn smooth_heights(raw: &[f32]) -> Vec<f32> {
+    let n = raw.len();
+    if n < 2 {
+        return raw.to_vec();
+    }
+    (0..n)
+        .map(|i| {
+            let val = if i == 0 {
+                0.75 * raw[0] + 0.25 * raw[1]
+            } else if i == n - 1 {
+                0.25 * raw[n - 2] + 0.75 * raw[n - 1]
+            } else {
+                0.25 * raw[i - 1] + 0.5 * raw[i] + 0.25 * raw[i + 1]
+            };
+            val.clamp(0.0, 1.0)
         })
         .collect()
 }
@@ -742,7 +826,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect) {
         Line::from("  ? / Esc / q        Close help / Quit"),
     ];
     let p = Paragraph::new(text)
-        .block(panel_block("synthTUI Keybindings", true))
+        .block(panel_block("synthTUI Keybindings", true).style(Style::default().bg(SURFACE)))
         .style(Style::default().fg(TEXT).bg(SURFACE));
     frame.render_widget(p, rect);
 }
@@ -752,7 +836,6 @@ fn panel_block<'a>(title: &'a str, focused: bool) -> Block<'a> {
         .title(format!(" {title} "))
         .borders(Borders::ALL)
         .border_style(Style::default().fg(if focused { GREEN } else { BORDER_DIM }))
-        .style(Style::default().bg(BG))
 }
 
 #[cfg(test)]
@@ -761,15 +844,37 @@ mod tests {
 
     #[test]
     fn visualizer_heights_bounds_paused_and_variation() {
-        let paused = visualizer_heights(32, 12_345, 42, 80, false);
-        assert_eq!(paused.len(), 32);
-        assert!(paused.iter().all(|&h| (0.0..=0.05).contains(&h)));
+        let paused = visualizer_heights(48, 12_345, 42, 80, false);
+        assert_eq!(paused.len(), 48);
+        assert!(paused.iter().all(|&h| (0.0..=0.06).contains(&h)));
 
-        let playing = visualizer_heights(32, 12_345, 42, 80, true);
-        assert_eq!(playing.len(), 32);
+        let playing = visualizer_heights(48, 12_345, 42, 80, true);
+        assert_eq!(playing.len(), 48);
         assert!(playing.iter().all(|&h| (0.0..=1.0).contains(&h)));
         let min = playing.iter().copied().fold(f32::INFINITY, f32::min);
         let max = playing.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        assert!(max - min > 0.15, "expected bar variation, got {min}..{max}");
+        assert!(max - min > 0.12, "expected bar variation, got {min}..{max}");
+    }
+
+    #[test]
+    fn visualizer_smoothing_and_upper_alpha_ceiling() {
+        let spiky = [0.0, 1.0, 0.0, 1.0, 0.0];
+        let smoothed = smooth_heights(&spiky);
+        assert_eq!(smoothed.len(), spiky.len());
+        let max_delta = smoothed.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0_f32, f32::max);
+        assert!(max_delta < 0.6, "expected smoothing to dampen spikes, got {max_delta}");
+
+        for playing in [false, true] {
+            for fill in [0.0, 3.0, 12.0, 24.0] {
+                for row in [0.0, 2.0, 5.0, 13.0, 25.0] {
+                    let a = upper_zone_alpha(fill, row, 1.0, playing);
+                    assert!(
+                        (0.0..=0.20).contains(&a),
+                        "upper alpha {a} exceeded ceiling for playing={playing}, fill={fill}, row={row}"
+                    );
+                }
+            }
+        }
+        assert_eq!(sample_crayon(0.0), sample_crayon(1.0));
     }
 }
