@@ -141,9 +141,9 @@ pub async fn login_web_api(config: &Config) -> Result<StoredToken> {
     println!("\n[Web API login] Opening browser for Spotify authorization...");
     println!("If it doesn't open, visit:\n{auth_url}\n");
     open_browser(&auth_url);
-    println!("Waiting for approval on {redirect_uri} (Ctrl+C to cancel)...");
+    println!("Waiting for Spotify authorization (Ctrl+C to cancel)...");
 
-    let code = wait_for_oauth_code(&listener, &state).await?;
+    let code = wait_for_oauth_code(&listener, &state, &auth_url).await?;
     let http = reqwest::Client::new();
     let resp = http
         .post("https://accounts.spotify.com/api/token")
@@ -205,7 +205,11 @@ pub async fn refresh_web_token(client_id: &str, refresh_token: &str) -> Result<S
     Ok(token)
 }
 
-async fn wait_for_oauth_code(listener: &TcpListener, expected_state: &str) -> Result<String> {
+async fn wait_for_oauth_code(
+    listener: &TcpListener,
+    expected_state: &str,
+    auth_url: &str,
+) -> Result<String> {
     loop {
         let (mut stream, _) = listener.accept().await?;
         let mut buf = [0u8; 4096];
@@ -214,11 +218,18 @@ async fn wait_for_oauth_code(listener: &TcpListener, expected_state: &str) -> Re
         let first_line = req.lines().next().unwrap_or("");
         let path = first_line.split_whitespace().nth(1).unwrap_or("");
 
-        // Ignore favicon / unrelated browser probes.
         let Some((_, query)) = path.split_once('?') else {
-            let _ = stream
-                .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
-                .await;
+            // If user clicks/visits /callback or / directly without query params, redirect to Spotify auth.
+            if path == "/" || path == "/callback" {
+                let resp = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {auth_url}\r\nContent-Length: 0\r\n\r\n"
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            } else {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+                    .await;
+            }
             continue;
         };
 
