@@ -201,7 +201,7 @@ impl Sink for SubprocessSink {
             self.spawn_player(desired.as_deref())?;
         }
 
-        let bytes = match packet {
+        match packet {
             AudioPacket::Samples(samples) => {
                 let s16 = converter.f64_to_s16(&samples);
                 self.byte_buf.clear();
@@ -209,21 +209,19 @@ impl Sink for SubprocessSink {
                 for sample in s16 {
                     self.byte_buf.extend_from_slice(&sample.to_le_bytes());
                 }
-                self.byte_buf.as_slice()
             }
             AudioPacket::Raw(raw) => {
                 self.byte_buf = raw;
-                self.byte_buf.as_slice()
             }
-        };
+        }
 
         if let Some(stdin) = self.stdin.as_mut() {
-            if let Err(e) = stdin.write_all(bytes) {
+            if let Err(e) = stdin.write_all(&self.byte_buf) {
                 // Retry once if pipe died (e.g. audio device hot-swapped).
                 self.spawn_player(desired.as_deref())?;
                 if let Some(stdin) = self.stdin.as_mut() {
                     stdin
-                        .write_all(bytes)
+                        .write_all(&self.byte_buf)
                         .map_err(|e2| SinkError::OnWrite(format!("{e}; retry failed: {e2}")))?;
                 }
             }

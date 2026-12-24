@@ -4,7 +4,7 @@ use librespot_core::{SpotifyUri, session::Session};
 use librespot_playback::{
     config::PlayerConfig,
     mixer::{Mixer, MixerConfig, softmixer::SoftMixer},
-    player::{Player, PlayerEvent, PlayerEventChannel},
+    player::{Player, PlayerEventChannel},
 };
 use rand::seq::SliceRandom;
 use std::{
@@ -177,8 +177,7 @@ pub struct PlayerEngine {
 
 impl PlayerEngine {
     pub fn new(session: Session, initial_volume: u8, device: Option<String>) -> Result<(Self, PlayerEventChannel)> {
-        let mut mixer_cfg = MixerConfig::default();
-        mixer_cfg.volume_range = librespot_playback::config::VolumeCtrl::default().db_range();
+        let mixer_cfg = MixerConfig::default();
         let mixer = SoftMixer::open(mixer_cfg).context("failed to initialize SoftMixer")?;
         mixer.set_volume(pct_to_u16(initial_volume));
 
@@ -245,7 +244,7 @@ pub fn pct_to_u16(pct: u8) -> u16 {
     ((clamped * u16::MAX as u32) / 100) as u16
 }
 
-pub use PlayerEvent as LibrespotEvent;
+pub use librespot_playback::player::PlayerEvent as LibrespotEvent;
 
 #[cfg(test)]
 mod tests {
