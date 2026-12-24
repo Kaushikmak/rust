@@ -170,7 +170,7 @@ fn render_main(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn render_tracks(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
-    let current_id = app.queue.current_track().map(|t| t.id.as_str());
+    let current_id = app.displayed_track().map(|t| t.id.as_str());
     let wide = area.width >= 82;
     let medium = !wide && area.width >= 52;
 
@@ -446,27 +446,40 @@ fn render_queue(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
 }
 
 fn render_devices(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
-    let items: Vec<ListItem> = app
-        .devices
+    let mut items: Vec<ListItem> = app
+        .connect_devices
         .iter()
         .map(|d| {
-            let active = d.id == app.active_device_id;
-            let marker = if active { "● " } else { "○ " };
-            let style = if active {
+            let marker = if d.is_active { "● " } else { "○ " };
+            let style = if d.is_active {
                 Style::default().fg(GREEN).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(TEXT)
             };
             ListItem::new(Line::from(Span::styled(
-                format!("{marker}{}  [{}]", d.label, d.backend),
+                format!("{marker}{}  [Connect · {}]", d.name, d.device_type),
                 style,
             )))
         })
         .collect();
 
+    items.extend(app.devices.iter().map(|d| {
+        let active = d.id == app.active_device_id;
+        let marker = if active { "● " } else { "○ " };
+        let style = if active {
+            Style::default().fg(GREEN).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(TEXT)
+        };
+        ListItem::new(Line::from(Span::styled(
+            format!("{marker}{}  [Local · {}]", d.label, d.backend),
+            style,
+        )))
+    }));
+
     let list = List::new(items)
         .block(panel_block(
-            "Local PipeWire Output Devices (restarts Soloist)",
+            "Devices (Spotify Connect & Local PipeWire Output)",
             focused,
         ))
         .highlight_style(
@@ -477,8 +490,8 @@ fn render_devices(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
         )
         .highlight_symbol("▸ ");
     let mut state = ListState::default();
-    if !app.devices.is_empty() {
-        state.select(Some(app.device_idx));
+    if app.total_device_rows() > 0 {
+        state.select(Some(app.device_idx.min(app.total_device_rows() - 1)));
     }
     frame.render_stateful_widget(list, area, &mut state);
 }
@@ -511,7 +524,7 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
         (rows[0], Some(rows[1]), rows[2], rows[3])
     };
 
-    let (title, artist) = match app.queue.current_track() {
+    let (title, artist) = match app.displayed_track() {
         Some(t) => (t.title.as_str(), t.artist.as_str()),
         None => ("Nothing playing", "Select a track and press Enter"),
     };
@@ -567,7 +580,12 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
 
         let mut badge_spans = Vec::new();
         if show_quality {
-            if !app.soloist_logged_in {
+            if let Some(dev_name) = app.active_device_label() {
+                badge_spans.push(Span::styled(
+                    format!("ON {dev_name}  "),
+                    Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+                ));
+            } else if !app.soloist_logged_in {
                 badge_spans.push(Span::styled(
                     "PAIR NEEDED  ",
                     Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
@@ -650,8 +668,7 @@ fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_t
     let pos_ms = app.live_position_ms();
     let t = pos_ms as f32 / 1000.0;
     let seed = app
-        .queue
-        .current_track()
+        .displayed_track()
         .map(|tr| track_seed(&tr.id, &tr.title))
         .unwrap_or(0);
     let heights = visualizer_heights(area.width as usize, pos_ms, seed, app.volume, playing);

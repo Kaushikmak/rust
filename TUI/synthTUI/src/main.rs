@@ -184,13 +184,21 @@ fn prompt_for_client_id(config: &mut Config) -> Result<()> {
 async fn resolve_web_token(config: &Config, force_login: bool) -> Result<StoredToken> {
     if !force_login {
         if let Some(tok) = StoredToken::load() {
-            if !tok.is_expired() {
-                return Ok(tok);
-            }
-            if let Some(refresh) = tok.refresh_token.as_deref() {
-                if let Ok(new_tok) = refresh_web_token(&config.client_id, refresh).await {
-                    return Ok(new_tok);
+            if tok.has_connect_scopes() {
+                if !tok.is_expired() {
+                    return Ok(tok);
                 }
+                if let Some(refresh) = tok.refresh_token.as_deref() {
+                    if let Ok(new_tok) = refresh_web_token(&config.client_id, refresh).await {
+                        if new_tok.has_connect_scopes() {
+                            return Ok(new_tok);
+                        }
+                    }
+                }
+            } else {
+                println!(
+                    "Updating Spotify authorization to enable cross-device playback sync..."
+                );
             }
         }
     }
@@ -277,11 +285,22 @@ async fn run_loop(
     msg_rx: &mut mpsc::UnboundedReceiver<AppMessage>,
 ) -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_millis(80));
+    let mut sync_tick = tokio::time::interval(Duration::from_millis(2500));
+    sync_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     while !app.should_quit {
         terminal.draw(|f| ui::render(f, app))?;
 
         tokio::select! {
+            _ = sync_tick.tick() => {
+                let spotify = app.spotify.clone();
+                let tx = app.msg_tx.clone();
+                tokio::spawn(async move {
+                    if let Ok(snap) = spotify.playback_state().await {
+                        let _ = tx.send(AppMessage::ConnectStateSynced(snap));
+                    }
+                });
+            }
             _ = tick.tick() => {
                 while event::poll(Duration::from_millis(0))? {
                     if let Event::Key(key) = event::read()? {

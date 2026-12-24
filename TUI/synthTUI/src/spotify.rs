@@ -45,6 +45,33 @@ pub struct ArtistSummary {
     pub followers: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectDevice {
+    pub id: String,
+    pub name: String,
+    pub device_type: String,
+    pub is_active: bool,
+    pub volume_percent: Option<u8>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatState {
+    Off,
+    Context,
+    Track,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlaybackSnapshot {
+    pub track: Option<Track>,
+    pub is_playing: bool,
+    pub progress_ms: u64,
+    pub volume_percent: Option<u8>,
+    pub shuffle_state: bool,
+    pub repeat_state: RepeatState,
+    pub device: Option<ConnectDevice>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SearchResults {
     pub tracks: Vec<Track>,
@@ -90,20 +117,32 @@ impl SpotifyClient {
     }
 
     async fn request_json(&self, method: Method, url: &str) -> Result<Value> {
+        self.request_json_body(method, url, None).await
+    }
+
+    async fn request_json_body(
+        &self,
+        method: Method,
+        url: &str,
+        body: Option<&Value>,
+    ) -> Result<Value> {
         let token = self.ensure_token().await?;
-        let resp = self
-            .http
-            .request(method.clone(), url)
-            .bearer_auth(&token)
+        let mut req = self.http.request(method.clone(), url).bearer_auth(&token);
+        if let Some(payload) = body {
+            req = req.json(payload);
+        }
+        let resp = req
             .send()
             .await
             .with_context(|| format!("HTTP request failed: {url}"))?;
 
         let resp = if resp.status() == reqwest::StatusCode::UNAUTHORIZED {
             let new_token = self.force_refresh().await?;
-            self.http
-                .request(method, url)
-                .bearer_auth(&new_token)
+            let mut retry = self.http.request(method, url).bearer_auth(&new_token);
+            if let Some(payload) = body {
+                retry = retry.json(payload);
+            }
+            retry
                 .send()
                 .await
                 .with_context(|| format!("HTTP retry failed: {url}"))?
@@ -302,6 +341,140 @@ impl SpotifyClient {
         self.request_json(Method::PUT, &url).await?;
         Ok(())
     }
+
+    pub async fn playback_state(&self) -> Result<Option<PlaybackSnapshot>> {
+        let url = format!("{API_BASE}/me/player");
+        let json = self.request_json(Method::GET, &url).await?;
+        Ok(parse_playback_snapshot(&json))
+    }
+
+    pub async fn devices(&self) -> Result<Vec<ConnectDevice>> {
+        let url = format!("{API_BASE}/me/player/devices");
+        let json = self.request_json(Method::GET, &url).await?;
+        Ok(json["devices"]
+            .as_array()
+            .map(|arr| arr.iter().filter_map(parse_connect_device).collect())
+            .unwrap_or_default())
+    }
+
+    pub async fn transfer_playback(&self, device_id: &str, play: bool) -> Result<()> {
+        let url = format!("{API_BASE}/me/player");
+        let body = serde_json::json!({
+            "device_ids": [device_id],
+            "play": play,
+        });
+        self.request_json_body(Method::PUT, &url, Some(&body))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn play_uri(&self, uri: &str, position_ms: u32) -> Result<()> {
+        let url = format!("{API_BASE}/me/player/play");
+        let body = serde_json::json!({
+            "uris": [uri],
+            "position_ms": position_ms,
+        });
+        self.request_json_body(Method::PUT, &url, Some(&body))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn resume(&self) -> Result<()> {
+        let url = format!("{API_BASE}/me/player/play");
+        self.request_json(Method::PUT, &url).await?;
+        Ok(())
+    }
+
+    pub async fn pause(&self) -> Result<()> {
+        let url = format!("{API_BASE}/me/player/pause");
+        self.request_json(Method::PUT, &url).await?;
+        Ok(())
+    }
+
+    pub async fn next_track(&self) -> Result<()> {
+        let url = format!("{API_BASE}/me/player/next");
+        self.request_json(Method::POST, &url).await?;
+        Ok(())
+    }
+
+    pub async fn prev_track(&self) -> Result<()> {
+        let url = format!("{API_BASE}/me/player/previous");
+        self.request_json(Method::POST, &url).await?;
+        Ok(())
+    }
+
+    pub async fn seek(&self, position_ms: u32) -> Result<()> {
+        let url = format!("{API_BASE}/me/player/seek?position_ms={position_ms}");
+        self.request_json(Method::PUT, &url).await?;
+        Ok(())
+    }
+
+    pub async fn set_volume(&self, pct: u8) -> Result<()> {
+        let vol = pct.min(100);
+        let url = format!("{API_BASE}/me/player/volume?volume_percent={vol}");
+        self.request_json(Method::PUT, &url).await?;
+        Ok(())
+    }
+
+    pub async fn set_shuffle(&self, enabled: bool) -> Result<()> {
+        let url = format!("{API_BASE}/me/player/shuffle?state={enabled}");
+        self.request_json(Method::PUT, &url).await?;
+        Ok(())
+    }
+
+    pub async fn set_repeat(&self, state: RepeatState) -> Result<()> {
+        let s = match state {
+            RepeatState::Off => "off",
+            RepeatState::Context => "context",
+            RepeatState::Track => "track",
+        };
+        let url = format!("{API_BASE}/me/player/repeat?state={s}");
+        self.request_json(Method::PUT, &url).await?;
+        Ok(())
+    }
+}
+
+pub fn parse_connect_device(v: &Value) -> Option<ConnectDevice> {
+    let id = v["id"].as_str()?.to_string();
+    let name = v["name"].as_str().unwrap_or("Unknown Device").to_string();
+    let device_type = v["type"].as_str().unwrap_or("Device").to_string();
+    let is_active = v["is_active"].as_bool().unwrap_or(false);
+    let volume_percent = v["volume_percent"]
+        .as_u64()
+        .map(|n| n.min(100) as u8);
+    Some(ConnectDevice {
+        id,
+        name,
+        device_type,
+        is_active,
+        volume_percent,
+    })
+}
+
+pub fn parse_playback_snapshot(v: &Value) -> Option<PlaybackSnapshot> {
+    if v.is_null() || !v.is_object() {
+        return None;
+    }
+    let track = v["item"].is_object().then(|| parse_track_obj(&v["item"])).flatten();
+    let is_playing = v["is_playing"].as_bool().unwrap_or(false);
+    let progress_ms = v["progress_ms"].as_u64().unwrap_or(0);
+    let device = v["device"].is_object().then(|| parse_connect_device(&v["device"])).flatten();
+    let volume_percent = device.as_ref().and_then(|d| d.volume_percent);
+    let shuffle_state = v["shuffle_state"].as_bool().unwrap_or(false);
+    let repeat_state = match v["repeat_state"].as_str() {
+        Some("context") => RepeatState::Context,
+        Some("track") => RepeatState::Track,
+        _ => RepeatState::Off,
+    };
+    Some(PlaybackSnapshot {
+        track,
+        is_playing,
+        progress_ms,
+        volume_percent,
+        shuffle_state,
+        repeat_state,
+        device,
+    })
 }
 
 fn build_search_url(query: &str) -> String {
@@ -508,5 +681,44 @@ mod tests {
             format_api_error(reqwest::StatusCode::NOT_FOUND, "   "),
             "Spotify API 404 Not Found"
         );
+    }
+
+    #[test]
+    fn parses_connect_playback_snapshot() {
+        let payload = json!({
+            "is_playing": true,
+            "progress_ms": 42000,
+            "shuffle_state": true,
+            "repeat_state": "context",
+            "device": {
+                "id": "dev-1",
+                "name": "Pixel 9",
+                "type": "Smartphone",
+                "is_active": true,
+                "volume_percent": 65
+            },
+            "item": {
+                "id": "abc",
+                "uri": "spotify:track:abc",
+                "name": "Synced Song",
+                "artists": [{"name": "Daft Punk"}],
+                "album": {
+                    "name": "Discovery",
+                    "images": [{"url": "https://i.scdn.co/small", "width": 64}]
+                },
+                "duration_ms": 200000
+            }
+        });
+        let snap = parse_playback_snapshot(&payload).expect("snapshot");
+        assert!(snap.is_playing);
+        assert_eq!(snap.progress_ms, 42_000);
+        assert!(snap.shuffle_state);
+        assert_eq!(snap.repeat_state, RepeatState::Context);
+        assert_eq!(snap.volume_percent, Some(65));
+        assert_eq!(snap.device.unwrap().name, "Pixel 9");
+        let track = snap.track.unwrap();
+        assert_eq!(track.title, "Synced Song");
+        assert_eq!(track.cover_url.as_deref(), Some("https://i.scdn.co/small"));
+        assert!(parse_playback_snapshot(&Value::Null).is_none());
     }
 }

@@ -15,18 +15,29 @@ use tokio::{
 };
 
 pub const WEB_API_SCOPES: &str =
-    "user-read-private playlist-read-private playlist-read-collaborative user-library-read user-library-modify";
+    "user-read-private playlist-read-private playlist-read-collaborative user-library-read user-library-modify user-read-playback-state user-modify-playback-state";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StoredToken {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_at_unix: u64,
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 impl StoredToken {
     pub fn is_expired(&self) -> bool {
         now_unix().saturating_add(60) >= self.expires_at_unix
+    }
+
+    pub fn has_connect_scopes(&self) -> bool {
+        let Some(scope) = self.scope.as_deref() else {
+            return false;
+        };
+        let parts: Vec<&str> = scope.split_whitespace().collect();
+        parts.contains(&"user-read-playback-state")
+            && parts.contains(&"user-modify-playback-state")
     }
 
     pub fn load() -> Option<Self> {
@@ -45,6 +56,8 @@ struct TokenResponse {
     access_token: String,
     refresh_token: Option<String>,
     expires_in: u64,
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 fn now_unix() -> u64 {
@@ -150,6 +163,7 @@ pub async fn login_web_api(config: &Config) -> Result<StoredToken> {
         access_token: body.access_token,
         refresh_token: body.refresh_token,
         expires_at_unix: now_unix() + body.expires_in,
+        scope: body.scope.or_else(|| Some(WEB_API_SCOPES.to_string())),
     };
     token.save()?;
     Ok(token)
@@ -179,6 +193,7 @@ pub async fn refresh_web_token(client_id: &str, refresh_token: &str) -> Result<S
         access_token: body.access_token,
         refresh_token: body.refresh_token.or_else(|| Some(refresh_token.to_string())),
         expires_at_unix: now_unix() + body.expires_in,
+        scope: body.scope.or_else(|| StoredToken::load().and_then(|t| t.scope)),
     };
     token.save()?;
     Ok(token)
