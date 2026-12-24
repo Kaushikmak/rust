@@ -76,6 +76,7 @@ pub struct App {
     pub queue: PlaybackQueue,
     pub is_playing: bool,
     pub is_loading_track: bool,
+    pub consecutive_failures: u8,
     pub volume: u8,
     pub position_ms: u64,
     pub position_updated_at: Option<Instant>,
@@ -134,6 +135,7 @@ impl App {
             queue: PlaybackQueue::new(),
             is_playing: false,
             is_loading_track: false,
+            consecutive_failures: 0,
             volume,
             position_ms: 0,
             position_updated_at: None,
@@ -257,6 +259,7 @@ impl App {
             }
             LibrespotEvent::Playing { position_ms, .. } => {
                 self.is_loading_track = false;
+                self.consecutive_failures = 0;
                 self.is_playing = true;
                 self.position_ms = position_ms as u64;
                 self.position_updated_at = Some(Instant::now());
@@ -292,9 +295,16 @@ impl App {
             }
             LibrespotEvent::Unavailable { .. } => {
                 self.is_loading_track = false;
-                self.set_error("Track unavailable; skipping...");
-                if let Some(next) = self.queue.next(true) {
-                    self.start_track(&next);
+                self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                if self.consecutive_failures >= 3 {
+                    self.is_playing = false;
+                    self.position_updated_at = None;
+                    self.set_error("Playback failed 3 times in a row (see ~/.cache/synthtui/synthtui.log)");
+                } else {
+                    self.set_error("Track unavailable; skipping...");
+                    if let Some(next) = self.queue.next(true) {
+                        self.start_track(&next);
+                    }
                 }
             }
             _ => {}

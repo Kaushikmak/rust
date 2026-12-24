@@ -20,14 +20,61 @@ use player::PlayerEngine;
 use ratatui::{Terminal, backend::CrosstermBackend};
 use spotify::SpotifyClient;
 use std::{
+    fs::{self, OpenOptions},
     io::{self, Write},
+    sync::Mutex,
     time::Duration,
 };
 use tokio::sync::mpsc;
 
+struct FileLogger {
+    file: Mutex<fs::File>,
+    echo_stderr: bool,
+}
+
+impl log::Log for FileLogger {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Info
+    }
+
+    fn log(&self, record: &log::Record) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let line = format!("[{}] {}: {}\n", record.level(), record.target(), record.args());
+        if self.echo_stderr {
+            let _ = io::stderr().write_all(line.as_bytes());
+        }
+        if let Ok(mut f) = self.file.lock() {
+            let _ = f.write_all(line.as_bytes());
+        }
+    }
+
+    fn flush(&self) {
+        if let Ok(mut f) = self.file.lock() {
+            let _ = f.flush();
+        }
+    }
+}
+
+fn init_logger(echo_stderr: bool) {
+    let dir = Config::cache_dir();
+    let _ = fs::create_dir_all(&dir);
+    let path = dir.join("synthtui.log");
+    if let Ok(file) = OpenOptions::new().create(true).write(true).truncate(true).open(path) {
+        let _ = log::set_boxed_logger(Box::new(FileLogger {
+            file: Mutex::new(file),
+            echo_stderr,
+        }));
+        log::set_max_level(log::LevelFilter::Info);
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let force_login = std::env::args().any(|a| a == "--login");
+    let diag_mode = std::env::args().any(|a| a == "--diag");
+    init_logger(diag_mode);
     let mut config = Config::load();
 
     if config.client_id.trim().is_empty() {
@@ -41,6 +88,10 @@ async fn main() -> Result<()> {
         Ok(s) if !force_login => s,
         _ => connect_librespot(true).await?,
     };
+
+    if diag_mode {
+        return run_diag(&spotify, session, &config).await;
+    }
 
     let (player, mut player_events) =
         PlayerEngine::new(session, config.volume, config.audio_device.clone())?;
@@ -103,6 +154,45 @@ async fn resolve_web_token(config: &Config, force_login: bool) -> Result<StoredT
         }
     }
     login_web_api(config).await
+}
+
+async fn run_diag(
+    spotify: &SpotifyClient,
+    session: librespot_core::session::Session,
+    config: &Config,
+) -> Result<()> {
+    eprintln!("=== diag: username = {} ===", session.username());
+    let tracks = spotify.liked_tracks().await?;
+    let Some(first) = tracks.first() else {
+        eprintln!("No liked tracks found");
+        return Ok(());
+    };
+    eprintln!("=== diag: testing track: {} — {} ({}) ===", first.title, first.artist, first.uri);
+    let (player, mut events) = PlayerEngine::new(session, config.volume, config.audio_device.clone())?;
+    player.load_track(first, true, 0)?;
+
+    let deadline = tokio::time::sleep(Duration::from_secs(12));
+    tokio::pin!(deadline);
+    loop {
+        tokio::select! {
+            Some(ev) = events.recv() => {
+                eprintln!("EVENT: {ev:?}");
+                if matches!(ev, librespot_playback::player::PlayerEvent::Unavailable { .. }) {
+                    break;
+                }
+                if matches!(ev, librespot_playback::player::PlayerEvent::Playing { .. }) {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    break;
+                }
+            }
+            _ = &mut deadline => {
+                eprintln!("=== diag: timed out ===");
+                break;
+            }
+        }
+    }
+    player.stop();
+    Ok(())
 }
 
 async fn run_loop(

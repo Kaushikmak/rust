@@ -11,6 +11,7 @@ dirs = "6"
 librespot-core = { version = "0.8", default-features = false, features = ["native-tls"] }
 librespot-oauth = "0.8"
 librespot-playback = { version = "0.8", default-features = false }
+log = { version = "0.4", features = ["std"] }
 rand = "0.9"
 ratatui = "0.30.2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }

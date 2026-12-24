@@ -3042,6 +3042,7 @@ dependencies = [
  "librespot-core",
  "librespot-oauth",
  "librespot-playback",
+ "log",
  "rand 0.9.5",
  "ratatui",
  "reqwest",
