@@ -275,7 +275,7 @@ async fn run_loop(
     player_events: &mut mpsc::UnboundedReceiver<PlayerEvent>,
     msg_rx: &mut mpsc::UnboundedReceiver<AppMessage>,
 ) -> Result<()> {
-    let mut tick = tokio::time::interval(Duration::from_millis(120));
+    let mut tick = tokio::time::interval(Duration::from_millis(80));
 
     while !app.should_quit {
         terminal.draw(|f| ui::render(f, app))?;

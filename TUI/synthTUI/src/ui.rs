@@ -5,19 +5,31 @@ use crate::{
 };
 use ratatui::{
     Frame,
+    buffer::Buffer,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, Gauge, List, ListItem, ListState, Paragraph, Row, Table, TableState, Tabs, Wrap},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Row, Table, TableState, Tabs, Wrap},
 };
 
 const GREEN: Color = Color::Rgb(29, 185, 84);
 const AMBER: Color = Color::Rgb(245, 179, 66);
-const BG: Color = Color::Rgb(18, 18, 18);
+const BG_RGB: (u8, u8, u8) = (18, 18, 18);
+const BG: Color = Color::Rgb(BG_RGB.0, BG_RGB.1, BG_RGB.2);
 const SURFACE: Color = Color::Rgb(26, 26, 26);
 const BORDER_DIM: Color = Color::Rgb(64, 64, 64);
 const MUTED: Color = Color::Rgb(160, 160, 160);
 const TEXT: Color = Color::Rgb(240, 240, 240);
+const STATUS_TEXT: Color = Color::Rgb(215, 215, 215);
+
+const CRAYON_PALETTE: [(u8, u8, u8); 6] = [
+    (244, 178, 152), // peach
+    (236, 156, 178), // blush
+    (190, 166, 232), // lavender
+    (148, 198, 235), // sky
+    (148, 218, 184), // mint
+    (238, 214, 146), // butter
+];
 
 pub fn render(frame: &mut Frame, app: &App) {
     let area = frame.area();
@@ -434,6 +446,9 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
+    // Paint the soft pastel crayon visualizer directly behind all text.
+    render_visualizer_bg(frame.buffer_mut(), inner, app);
+
     let (top_row, banner_row, gauge_row, status_row) = if app.soloist_logged_in {
         let rows = Layout::default()
             .direction(Direction::Vertical)
@@ -534,29 +549,167 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
     }
 
     let pos = app.live_position_ms();
-    let dur = app.duration_ms.max(1);
-    let ratio = (pos as f64 / dur as f64).clamp(0.0, 1.0);
-    let label = format!("{} / {}", format_ms(pos), format_ms(app.duration_ms));
-    let gauge = Gauge::default()
-        .ratio(ratio)
-        .label(label)
-        .gauge_style(Style::default().fg(GREEN).bg(SURFACE))
-        .style(Style::default().fg(TEXT));
-    frame.render_widget(gauge, gauge_row);
+    render_progress_line(frame.buffer_mut(), gauge_row, pos, app.duration_ms);
 
     let status_color = if app.status_is_error {
         Color::LightRed
     } else {
-        MUTED
+        STATUS_TEXT
     };
     let status = Paragraph::new(Line::from(vec![
         Span::styled(&app.status, Style::default().fg(status_color)),
         Span::styled(
             "   │  Space:Play  n/p:Skip  s:Shuffle  r:Repeat  ?:Help  q:Quit",
-            Style::default().fg(BORDER_DIM),
+            Style::default().fg(MUTED),
         ),
     ]));
     frame.render_widget(status, status_row);
+}
+
+fn render_visualizer_bg(buf: &mut Buffer, inner: Rect, app: &App) {
+    if inner.width == 0 || inner.height == 0 {
+        return;
+    }
+    let seed = app
+        .queue
+        .current_track()
+        .map(|t| track_seed(&t.id, &t.title))
+        .unwrap_or(0);
+    let heights = visualizer_heights(
+        inner.width as usize,
+        app.live_position_ms(),
+        seed,
+        app.volume,
+        app.is_playing && !app.is_loading_track,
+    );
+    let rows = inner.height as f32;
+    const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+
+    for (dx, h) in heights.into_iter().enumerate() {
+        let u = if inner.width > 1 {
+            dx as f32 / (inner.width - 1) as f32
+        } else {
+            0.5
+        };
+        let crayon = sample_crayon(u);
+        let body_bg = blend_rgb(BG_RGB, crayon, 0.25);
+        let peak_bg = blend_rgb(BG_RGB, crayon, 0.39);
+        let peak_fg = blend_rgb(BG_RGB, crayon, 0.44);
+        let fill_rows = (h * rows).clamp(0.0, rows);
+
+        for dy in 0..inner.height {
+            let row_from_bottom = (inner.height - 1 - dy) as f32;
+            let cell = &mut buf[(inner.x + dx as u16, inner.y + dy)];
+            if fill_rows >= row_from_bottom + 1.0 {
+                let is_top = fill_rows < row_from_bottom + 1.35;
+                cell.set_bg(if is_top { peak_bg } else { body_bg });
+            } else if fill_rows > row_from_bottom {
+                let frac = fill_rows - row_from_bottom;
+                let idx = ((frac * BLOCKS.len() as f32).floor() as usize).min(BLOCKS.len() - 1);
+                cell.set_char(BLOCKS[idx]);
+                cell.set_fg(peak_fg);
+                cell.set_bg(blend_rgb(BG_RGB, crayon, 0.10));
+            }
+        }
+    }
+}
+
+fn render_progress_line(buf: &mut Buffer, area: Rect, pos_ms: u64, duration_ms: u64) {
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let dur = duration_ms.max(1);
+    let ratio = (pos_ms as f64 / dur as f64).clamp(0.0, 1.0);
+    let filled = (ratio * area.width as f64).round() as u16;
+    let label = format!(" {} / {} ", format_ms(pos_ms), format_ms(duration_ms));
+    let label_len = label.chars().count() as u16;
+    let label_start = area.width.saturating_sub(label_len) / 2;
+
+    // Only touch char/fg/modifier so the visualizer's painted cell bg stays visible.
+    for dx in 0..area.width {
+        let cell = &mut buf[(area.x + dx, area.y)];
+        if dx < filled {
+            cell.set_char('━');
+            cell.set_fg(GREEN);
+        } else {
+            cell.set_char('─');
+            cell.set_fg(MUTED);
+        }
+    }
+    for (i, ch) in label.chars().enumerate() {
+        let dx = label_start + i as u16;
+        if dx < area.width {
+            let cell = &mut buf[(area.x + dx, area.y)];
+            cell.set_char(ch);
+            cell.set_fg(TEXT);
+            cell.modifier.insert(Modifier::BOLD);
+        }
+    }
+}
+
+fn blend_rgb(base: (u8, u8, u8), tint: (u8, u8, u8), alpha: f32) -> Color {
+    let a = alpha.clamp(0.0, 1.0);
+    let mix = |b: u8, t: u8| -> u8 { (b as f32 * (1.0 - a) + t as f32 * a).round() as u8 };
+    Color::Rgb(mix(base.0, tint.0), mix(base.1, tint.1), mix(base.2, tint.2))
+}
+
+fn sample_crayon(t: f32) -> (u8, u8, u8) {
+    let max_idx = (CRAYON_PALETTE.len() - 1) as f32;
+    let scaled = t.clamp(0.0, 1.0) * max_idx;
+    let i0 = scaled.floor() as usize;
+    let i1 = (i0 + 1).min(CRAYON_PALETTE.len() - 1);
+    let frac = scaled - i0 as f32;
+    let c0 = CRAYON_PALETTE[i0];
+    let c1 = CRAYON_PALETTE[i1];
+    let lerp = |a: u8, b: u8| -> u8 { (a as f32 + (b as f32 - a as f32) * frac).round() as u8 };
+    (lerp(c0.0, c1.0), lerp(c0.1, c1.1), lerp(c0.2, c1.2))
+}
+
+fn track_seed(id: &str, title: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in id.bytes().chain(std::iter::once(b':')).chain(title.bytes()) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+// ponytail: playback-synced harmonic visualizer; swap in a PipeWire monitor FFT later for live audio-reactive bars.
+fn visualizer_heights(
+    cols: usize,
+    position_ms: u64,
+    seed: u64,
+    volume: u8,
+    playing: bool,
+) -> Vec<f32> {
+    if cols == 0 {
+        return Vec::new();
+    }
+    if !playing {
+        return vec![0.04; cols];
+    }
+    let vol_scale = 0.45 + 0.55 * (volume.min(100) as f32 / 100.0);
+    let t = position_ms as f32 / 1000.0;
+    let s1 = ((seed & 0xFF) as f32) * 0.031;
+    let s2 = (((seed >> 8) & 0xFF) as f32) * 0.047;
+    let s3 = (((seed >> 16) & 0xFF) as f32) * 0.019;
+
+    (0..cols)
+        .map(|i| {
+            let x = if cols > 1 {
+                i as f32 / (cols - 1) as f32
+            } else {
+                0.5
+            };
+            let env = 0.65 + 0.35 * (x * std::f32::consts::PI).sin();
+            let w1 = (x * 11.0 + t * 3.1 + s1).sin() * 0.5 + 0.5;
+            let w2 = (x * 23.0 - t * 4.7 + s2).sin() * 0.5 + 0.5;
+            let w3 = (x * 7.0 + t * 1.9 + s3).cos() * 0.5 + 0.5;
+            let beat = (t * 2.1 + s1).sin().abs().powf(1.6);
+            let raw = 0.14 + (0.42 * w1 + 0.28 * w2 + 0.18 * w3) * (0.62 + 0.38 * beat);
+            (raw * env * vol_scale).clamp(0.0, 1.0)
+        })
+        .collect()
 }
 
 fn render_help_modal(frame: &mut Frame, area: Rect) {
@@ -600,4 +753,23 @@ fn panel_block<'a>(title: &'a str, focused: bool) -> Block<'a> {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(if focused { GREEN } else { BORDER_DIM }))
         .style(Style::default().bg(BG))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visualizer_heights_bounds_paused_and_variation() {
+        let paused = visualizer_heights(32, 12_345, 42, 80, false);
+        assert_eq!(paused.len(), 32);
+        assert!(paused.iter().all(|&h| (0.0..=0.05).contains(&h)));
+
+        let playing = visualizer_heights(32, 12_345, 42, 80, true);
+        assert_eq!(playing.len(), 32);
+        assert!(playing.iter().all(|&h| (0.0..=1.0).contains(&h)));
+        let min = playing.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = playing.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        assert!(max - min > 0.15, "expected bar variation, got {min}..{max}");
+    }
 }
