@@ -40,9 +40,7 @@ pub struct AlbumSummary {
 
 #[derive(Debug, Clone)]
 pub struct ArtistSummary {
-    pub id: String,
     pub name: String,
-    pub followers: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,12 +274,15 @@ impl SpotifyClient {
         Ok(out)
     }
 
-    pub async fn artist_top_tracks(&self, artist_id: &str) -> Result<Vec<Track>> {
-        let url = format!("{API_BASE}/artists/{artist_id}/top-tracks");
+    /// Spotify 2026 Dev Mode returns 403 on `/artists/{id}/top-tracks`;
+    /// query `/search` by artist name instead so artist tracks stay playable.
+    pub async fn artist_tracks(&self, artist_name: &str) -> Result<Vec<Track>> {
+        let query = format!("artist:{artist_name}");
+        let url = build_search_url_for(&query, "track");
         let json = self.request_json(Method::GET, &url).await?;
         let mut out = Vec::new();
-        if let Some(tracks) = json["tracks"].as_array() {
-            for item in tracks {
+        if let Some(items) = json["tracks"]["items"].as_array() {
+            for item in items {
                 if let Some(t) = parse_track_obj(item) {
                     out.push(t);
                 }
@@ -330,16 +331,8 @@ impl SpotifyClient {
         }
         if let Some(items) = json["artists"]["items"].as_array() {
             for item in items {
-                let Some(id) = item["id"].as_str() else {
-                    continue;
-                };
                 let name = item["name"].as_str().unwrap_or("Unknown").to_string();
-                let followers = item["followers"]["total"].as_u64().unwrap_or(0);
-                results.artists.push(ArtistSummary {
-                    id: id.to_string(),
-                    name,
-                    followers,
-                });
+                results.artists.push(ArtistSummary { name });
             }
         }
         Ok(results)
@@ -475,8 +468,12 @@ pub fn parse_playback_snapshot(v: &Value) -> Option<PlaybackSnapshot> {
 }
 
 fn build_search_url(query: &str) -> String {
-    let encoded = crate::auth::percent_encode(query);
-    format!("{API_BASE}/search?q={encoded}&type=track,album,artist&limit={SEARCH_LIMIT}")
+    build_search_url_for(query, "track,album,artist")
+}
+
+fn build_search_url_for(query: &str, types: &str) -> String {
+    let encoded = crate::auth::percent_encode(query.trim());
+    format!("{API_BASE}/search?q={encoded}&type={types}&limit={SEARCH_LIMIT}")
 }
 
 fn format_api_error(status: reqwest::StatusCode, body: &str) -> String {

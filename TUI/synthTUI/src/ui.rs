@@ -306,7 +306,7 @@ fn render_search(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
             .search_results
             .artists
             .iter()
-            .map(|a| ListItem::new(format!("{}  ({} followers)", a.name, a.followers)))
+            .map(|a| ListItem::new(a.name.clone()))
             .collect(),
     };
 

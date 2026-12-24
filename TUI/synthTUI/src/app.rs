@@ -968,9 +968,9 @@ impl App {
                         };
                         let spotify = self.spotify.clone();
                         let tx = self.msg_tx.clone();
-                        self.set_status(format!("Loading top tracks for {}...", artist.name));
+                        self.set_status(format!("Loading tracks for {}...", artist.name));
                         tokio::spawn(async move {
-                            match spotify.artist_top_tracks(&artist.id).await {
+                            match spotify.artist_tracks(&artist.name).await {
                                 Ok(tracks) => {
                                     let _ = tx.send(AppMessage::TracksLoaded {
                                         title: format!("Artist: {}", artist.name),
