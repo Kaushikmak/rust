@@ -972,7 +972,6 @@ mod tests {
             artist: "Artist".to_string(),
             album: "Album".to_string(),
             duration_ms: 180_000,
-            cover_url: None,
         }
     }
 

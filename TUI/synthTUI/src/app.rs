@@ -1,15 +1,12 @@
 use crate::{
     audio::{AudioDevice, list_audio_devices},
     config::Config,
-    cover::{CoverArt, fetch_cover_art},
     lyrics::{LyricsState, fetch_lyrics},
     player::{PlaybackQueue, PlayerEngine, PlayerEvent},
     spotify::{PlaylistSummary, SearchResults, SpotifyClient, Track},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui_image::{picker::Picker, protocol::StatefulProtocol};
 use std::{
-    cell::RefCell,
     collections::HashMap,
     time::Instant,
 };
@@ -42,7 +39,6 @@ pub enum AppMessage {
     TracksLoaded { title: String, tracks: Vec<Track> },
     SearchLoaded(SearchResults),
     LyricsLoaded { track_id: String, state: LyricsState },
-    CoverLoaded { url: String, art: CoverArt },
     Status(String),
     Error(String),
 }
@@ -89,13 +85,6 @@ pub struct App {
     pub lyrics_cache: HashMap<String, LyricsState>,
     pub lyrics_scroll: usize,
 
-    // Cover art
-    pub image_picker: Picker,
-    pub cover_art: Option<CoverArt>,
-    pub cover_url: Option<String>,
-    pub cover_cache: HashMap<String, CoverArt>,
-    pub cover_proto: RefCell<Option<StatefulProtocol>>,
-
     // Local audio output devices
     pub devices: Vec<AudioDevice>,
     pub device_idx: usize,
@@ -118,7 +107,6 @@ impl App {
         spotify: SpotifyClient,
         player: PlayerEngine,
         msg_tx: mpsc::UnboundedSender<AppMessage>,
-        image_picker: Picker,
     ) -> Self {
         let devices = list_audio_devices();
         let active_device_id = config.audio_device.clone();
@@ -159,11 +147,6 @@ impl App {
             lyrics: LyricsState::Idle,
             lyrics_cache: HashMap::new(),
             lyrics_scroll: 0,
-            image_picker,
-            cover_art: None,
-            cover_url: None,
-            cover_cache: HashMap::new(),
-            cover_proto: RefCell::new(None),
             devices,
             device_idx,
             active_device_id,
@@ -258,12 +241,6 @@ impl App {
                 {
                     self.lyrics = state;
                     self.lyrics_scroll = 0;
-                }
-            }
-            AppMessage::CoverLoaded { url, art } => {
-                self.cover_cache.insert(url.clone(), art.clone());
-                if self.cover_url.as_deref() == Some(url.as_str()) {
-                    self.set_cover_art(url, art);
                 }
             }
             AppMessage::Status(s) => self.set_status(s),
@@ -376,7 +353,6 @@ impl App {
                 self.is_playing = true;
                 self.set_status(format!("Playing: {} — {}", track.title, track.artist));
                 self.ensure_lyrics_for(track);
-                self.ensure_cover_for(track);
             }
             Err(e) => {
                 self.is_loading_track = false;
@@ -403,40 +379,6 @@ impl App {
                 track_id: track_clone.id,
                 state,
             });
-        });
-    }
-
-    pub fn set_cover_art(&mut self, url: String, art: CoverArt) {
-        let proto = self
-            .image_picker
-            .new_resize_protocol(art.into_dynamic_image());
-        self.cover_url = Some(url);
-        self.cover_art = Some(art);
-        *self.cover_proto.borrow_mut() = Some(proto);
-    }
-
-    fn ensure_cover_for(&mut self, track: &Track) {
-        let Some(url) = track.cover_url.clone() else {
-            self.cover_url = None;
-            self.cover_art = None;
-            *self.cover_proto.borrow_mut() = None;
-            return;
-        };
-        if self.cover_url.as_deref() == Some(url.as_str()) && self.cover_art.is_some() {
-            return;
-        }
-        if let Some(cached) = self.cover_cache.get(&url).cloned() {
-            self.set_cover_art(url, cached);
-            return;
-        }
-        self.cover_url = Some(url.clone());
-        self.cover_art = None;
-        *self.cover_proto.borrow_mut() = None;
-        let tx = self.msg_tx.clone();
-        tokio::spawn(async move {
-            if let Ok(art) = fetch_cover_art(&url).await {
-                let _ = tx.send(AppMessage::CoverLoaded { url, art });
-            }
         });
     }
 
@@ -722,10 +664,7 @@ impl App {
                         let tx = self.msg_tx.clone();
                         self.set_status(format!("Loading album \"{}\"...", album.name));
                         tokio::spawn(async move {
-                            match spotify
-                                .album_tracks(&album.id, &album.name, album.cover_url.as_deref())
-                                .await
-                            {
+                            match spotify.album_tracks(&album.id, &album.name).await {
                                 Ok(tracks) => {
                                     let _ = tx.send(AppMessage::TracksLoaded {
                                         title: format!("Album: {}", album.name),

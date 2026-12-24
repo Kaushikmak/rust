@@ -11,7 +11,6 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Row, Table, TableState, Tabs, Wrap},
 };
-use ratatui_image::{FilterType, Resize, StatefulImage};
 
 const GREEN: Color = Color::Rgb(29, 185, 84);
 const AMBER: Color = Color::Rgb(245, 179, 66);
@@ -141,21 +140,6 @@ fn render_header_into(frame: &mut Frame, view: View, area: Rect) {
 
 fn render_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Focus::Sidebar;
-    let (list_area, cover_slot) = if app.cover_art.is_some() {
-        match cover_box_dims(area.width, area.height) {
-            Some((art_w, art_h)) => {
-                let chunks = Layout::default()
-                    .direction(Direction::Vertical)
-                    .constraints([Constraint::Min(5), Constraint::Length(art_h + 2)])
-                    .split(area);
-                (chunks[0], Some((art_w, art_h, chunks[1])))
-            }
-            None => (area, None),
-        }
-    } else {
-        (area, None)
-    };
-
     let items: Vec<ListItem> = app
         .playlists
         .iter()
@@ -179,74 +163,7 @@ fn render_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     if !app.playlists.is_empty() {
         state.select(Some(app.sidebar_idx));
     }
-    frame.render_stateful_widget(list, list_area, &mut state);
-
-    if let Some((art_w, art_h, cover_area)) = cover_slot {
-        let title = app
-            .queue
-            .current_track()
-            .map(|t| t.album.as_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("Cover");
-        render_cover_art(frame, app, title, art_w, art_h, cover_area);
-    }
-}
-
-fn cover_box_dims(area_w: u16, area_h: u16) -> Option<(u16, u16)> {
-    if area_h < 14 || area_w < 10 {
-        return None;
-    }
-    let inner_h = ((area_w.saturating_sub(2)) / 2).clamp(4, 6).min(area_h / 3);
-    let inner_w = (inner_h * 2).min(area_w.saturating_sub(2));
-    if inner_w == 0 || inner_h == 0 {
-        return None;
-    }
-    Some((inner_w, inner_h))
-}
-
-fn truncate_chars(s: &str, max_chars: usize) -> String {
-    if max_chars == 0 {
-        return String::new();
-    }
-    let count = s.chars().count();
-    if count <= max_chars {
-        s.to_string()
-    } else if max_chars == 1 {
-        "…".to_string()
-    } else {
-        let mut out: String = s.chars().take(max_chars - 1).collect();
-        out.push('…');
-        out
-    }
-}
-
-fn render_cover_art(
-    frame: &mut Frame,
-    app: &App,
-    title: &str,
-    art_w: u16,
-    art_h: u16,
-    area: Rect,
-) {
-    let label = truncate_chars(title, area.width.saturating_sub(4) as usize);
-    let block = panel_block(&label, false);
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
-
-    let draw_w = art_w.min(inner.width);
-    let draw_h = art_h.min(inner.height);
-    if draw_w == 0 || draw_h == 0 {
-        return;
-    }
-    let ox = inner.x + (inner.width - draw_w) / 2;
-    let oy = inner.y + (inner.height - draw_h) / 2;
-    let target = Rect::new(ox, oy, draw_w, draw_h);
-
-    let mut proto = app.cover_proto.borrow_mut();
-    if let Some(state) = proto.as_mut() {
-        let image = StatefulImage::new().resize(Resize::Fit(Some(FilterType::Lanczos3)));
-        frame.render_stateful_widget(image, target, state);
-    }
+    frame.render_stateful_widget(list, area, &mut state);
 }
 
 fn render_main(frame: &mut Frame, app: &App, area: Rect) {
@@ -1046,19 +963,6 @@ mod tests {
             }
         }
         assert_eq!(sample_crayon(0.0), sample_crayon(1.0));
-    }
-
-    #[test]
-    fn cover_box_dims_square_and_bounded() {
-        assert_eq!(cover_box_dims(9, 24), None);
-        assert_eq!(cover_box_dims(24, 13), None);
-        for (w, h) in [(10, 14), (14, 16), (20, 20), (30, 18), (40, 40)] {
-            let (cw, ch) = cover_box_dims(w, h).expect("expected valid cover dims");
-            assert_eq!(cw, ch * 2, "expected 2:1 cell aspect for ({w}, {h})");
-            assert!(ch <= 6, "compact cover height {ch} exceeded 6 for ({w}, {h})");
-            assert!(cw <= w - 2, "width {cw} exceeded inner width {}", w - 2);
-            assert!(ch + 2 <= h - 5, "cover height {} left too few library rows for {h}", ch + 2);
-        }
     }
 
     #[test]

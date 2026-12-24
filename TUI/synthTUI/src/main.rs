@@ -2,7 +2,6 @@ mod app;
 mod audio;
 mod auth;
 mod config;
-mod cover;
 mod lyrics;
 mod player;
 mod spotify;
@@ -112,11 +111,8 @@ async fn main() -> Result<()> {
         return run_diag(&spotify, player, player_events).await;
     }
 
-    let image_picker = cover::detect_picker();
-    log::info!("image protocol detected: {:?}", image_picker.protocol_type());
-
     let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<AppMessage>();
-    let mut app = App::new(config, spotify, player, msg_tx, image_picker);
+    let mut app = App::new(config, spotify, player, msg_tx);
     app.kick_initial_load();
 
     // Terminal setup
