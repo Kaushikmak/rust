@@ -22,8 +22,6 @@ pub struct Track {
 pub struct PlaylistSummary {
     pub id: String,
     pub name: String,
-    pub owner: String,
-    pub total: u32,
     pub is_liked: bool,
 }
 
@@ -136,8 +134,6 @@ impl SpotifyClient {
         let mut out = vec![PlaylistSummary {
             id: "__liked__".to_string(),
             name: "♥ Liked Songs".to_string(),
-            owner: "You".to_string(),
-            total: 0,
             is_liked: true,
         }];
 
@@ -155,20 +151,9 @@ impl SpotifyClient {
                         continue;
                     };
                     let name = item["name"].as_str().unwrap_or("Untitled").to_string();
-                    let owner = item["owner"]["display_name"]
-                        .as_str()
-                        .or_else(|| item["owner"]["id"].as_str())
-                        .unwrap_or("")
-                        .to_string();
-                    let total = item["items"]["total"]
-                        .as_u64()
-                        .or_else(|| item["tracks"]["total"].as_u64())
-                        .unwrap_or(0) as u32;
                     out.push(PlaylistSummary {
                         id: id.to_string(),
                         name,
-                        owner,
-                        total,
                         is_liked: false,
                     });
                 }
@@ -310,13 +295,6 @@ impl SpotifyClient {
         let encoded = crate::auth::percent_encode(track_uri);
         let url = format!("{API_BASE}/me/library?uris={encoded}");
         self.request_json(Method::PUT, &url).await?;
-        Ok(())
-    }
-
-    pub async fn remove_saved_track(&self, track_uri: &str) -> Result<()> {
-        let encoded = crate::auth::percent_encode(track_uri);
-        let url = format!("{API_BASE}/me/library?uris={encoded}");
-        self.request_json(Method::DELETE, &url).await?;
         Ok(())
     }
 }
