@@ -1,6 +1,5 @@
 use crate::{
     app::{App, Focus, SearchTab, View, format_ms},
-    cover::CoverArt,
     lyrics::{LyricsState, active_lyric_index},
     player::RepeatMode,
 };
@@ -12,6 +11,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Row, Table, TableState, Tabs, Wrap},
 };
+use ratatui_image::{FilterType, Resize, StatefulImage};
 
 const GREEN: Color = Color::Rgb(29, 185, 84);
 const AMBER: Color = Color::Rgb(245, 179, 66);
@@ -112,15 +112,19 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
 
 fn render_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Focus::Sidebar;
-    let (list_area, cover_slot) = match (app.cover_art.as_ref(), cover_box_dims(area.width, area.height)) {
-        (Some(art), Some((art_w, art_h))) => {
-            let chunks = Layout::default()
-                .direction(Direction::Vertical)
-                .constraints([Constraint::Min(5), Constraint::Length(art_h + 2)])
-                .split(area);
-            (chunks[0], Some((art, art_w, art_h, chunks[1])))
+    let (list_area, cover_slot) = if app.cover_art.is_some() {
+        match cover_box_dims(area.width, area.height) {
+            Some((art_w, art_h)) => {
+                let chunks = Layout::default()
+                    .direction(Direction::Vertical)
+                    .constraints([Constraint::Min(5), Constraint::Length(art_h + 2)])
+                    .split(area);
+                (chunks[0], Some((art_w, art_h, chunks[1])))
+            }
+            None => (area, None),
         }
-        _ => (area, None),
+    } else {
+        (area, None)
     };
 
     let items: Vec<ListItem> = app
@@ -148,15 +152,14 @@ fn render_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     }
     frame.render_stateful_widget(list, list_area, &mut state);
 
-    if let Some((art, art_w, art_h, cover_area)) = cover_slot {
+    if let Some((art_w, art_h, cover_area)) = cover_slot {
         let title = app
             .queue
             .current_track()
             .map(|t| t.album.as_str())
             .filter(|s| !s.is_empty())
             .unwrap_or("Cover");
-        let url = app.cover_url.as_deref().unwrap_or("");
-        render_cover_art(frame, app, url, art, title, art_w, art_h, cover_area);
+        render_cover_art(frame, app, title, art_w, art_h, cover_area);
     }
 }
 
@@ -191,8 +194,6 @@ fn truncate_chars(s: &str, max_chars: usize) -> String {
 fn render_cover_art(
     frame: &mut Frame,
     app: &App,
-    url: &str,
-    art: &CoverArt,
     title: &str,
     art_w: u16,
     art_h: u16,
@@ -210,29 +211,13 @@ fn render_cover_art(
     }
     let ox = inner.x + (inner.width - draw_w) / 2;
     let oy = inner.y + (inner.height - draw_h) / 2;
-    let target_w = draw_w as u32;
-    let target_h = (draw_h as u32) * 2;
-    app.with_cover_pixels(url, art, target_w, target_h, |pixels| {
-        let buf = frame.buffer_mut();
-        for dy in 0..draw_h {
-            let top_py = (dy as u32) * 2;
-            let bot_py = top_py + 1;
-            for dx in 0..draw_w {
-                let top_i = ((top_py * target_w + dx as u32) * 3) as usize;
-                let bot_i = ((bot_py * target_w + dx as u32) * 3) as usize;
-                let Some(top) = pixels.get(top_i..top_i + 3) else {
-                    continue;
-                };
-                let Some(bot) = pixels.get(bot_i..bot_i + 3) else {
-                    continue;
-                };
-                let cell = &mut buf[(ox + dx, oy + dy)];
-                cell.set_char('▀');
-                cell.set_fg(Color::Rgb(top[0], top[1], top[2]));
-                cell.set_bg(Color::Rgb(bot[0], bot[1], bot[2]));
-            }
-        }
-    });
+    let target = Rect::new(ox, oy, draw_w, draw_h);
+
+    let mut proto = app.cover_proto.borrow_mut();
+    if let Some(state) = proto.as_mut() {
+        let image = StatefulImage::new().resize(Resize::Fit(Some(FilterType::Lanczos3)));
+        frame.render_stateful_widget(image, target, state);
+    }
 }
 
 fn render_main(frame: &mut Frame, app: &App, area: Rect) {

@@ -1,14 +1,13 @@
 use anyhow::{Context, Result, bail};
-use image::{RgbImage, imageops::FilterType};
-use std::time::Duration;
+use image::{DynamicImage, imageops::FilterType};
+use ratatui_image::picker::Picker;
+use std::{io::IsTerminal, time::Duration};
 
-const DEFAULT_COVER_MAX_DIM: u32 = 128;
+const DEFAULT_COVER_MAX_DIM: u32 = 640;
 
 #[derive(Debug, Clone)]
 pub struct CoverArt {
-    pub width: u32,
-    pub height: u32,
-    rgb: RgbImage,
+    image: DynamicImage,
 }
 
 impl CoverArt {
@@ -20,24 +19,28 @@ impl CoverArt {
         } else {
             img
         };
-        let rgb = resized.to_rgb8();
-        let (width, height) = rgb.dimensions();
-        if width == 0 || height == 0 {
+        if resized.width() == 0 || resized.height() == 0 {
             bail!("decoded cover art has zero dimensions");
         }
-        Ok(Self { width, height, rgb })
+        Ok(Self { image: resized })
     }
 
-    /// Downscales the stored cover directly to `target_w * target_h * 3` RGB bytes using `Lanczos3`.
-    pub fn resample(&self, target_w: u32, target_h: u32) -> Vec<u8> {
-        if self.width == 0 || self.height == 0 || target_w == 0 || target_h == 0 {
-            return Vec::new();
-        }
-        if self.width == target_w && self.height == target_h {
-            return self.rgb.as_raw().clone();
-        }
-        image::imageops::resize(&self.rgb, target_w, target_h, FilterType::Lanczos3).into_raw()
+    pub fn into_dynamic_image(&self) -> DynamicImage {
+        self.image.clone()
     }
+}
+
+/// Probes the terminal for Kitty/Sixel/iTerm2 graphics support and cell pixel size.
+/// Must be called before entering the crossterm input loop.
+/// Falls back cleanly to `Picker::halfblocks()` on non-TTYs, `TERM=dumb`, or probe errors.
+pub fn detect_picker() -> Picker {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Picker::halfblocks();
+    }
+    if std::env::var("TERM").is_ok_and(|t| t == "dumb") {
+        return Picker::halfblocks();
+    }
+    Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks())
 }
 
 pub async fn fetch_cover_art(url: &str) -> Result<CoverArt> {
@@ -62,11 +65,11 @@ pub async fn fetch_cover_art(url: &str) -> Result<CoverArt> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{ImageFormat, Rgb};
+    use image::{ImageFormat, Rgb, RgbImage};
     use std::io::Cursor;
 
     #[test]
-    fn decodes_synthetic_png_and_resamples_exact_corners() {
+    fn decodes_synthetic_png_preserving_dimensions() {
         let mut img = RgbImage::new(2, 2);
         img.put_pixel(0, 0, Rgb([255, 0, 0]));
         img.put_pixel(1, 0, Rgb([0, 255, 0]));
@@ -77,27 +80,23 @@ mod tests {
         img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
             .unwrap();
 
-        let art = CoverArt::from_bytes(&png_bytes, 128).unwrap();
-        assert_eq!((art.width, art.height), (2, 2));
-        let grid = art.resample(2, 2);
-        assert_eq!(
-            grid,
-            vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]
-        );
-        assert!(art.resample(0, 2).is_empty());
+        let art = CoverArt::from_bytes(&png_bytes, 640).unwrap();
+        let decoded = art.into_dynamic_image();
+        assert_eq!((decoded.width(), decoded.height()), (2, 2));
+        assert_eq!(decoded.to_rgb8().get_pixel(0, 0).0, [255, 0, 0]);
+        assert_eq!(decoded.to_rgb8().get_pixel(1, 1).0, [255, 255, 0]);
     }
 
     #[test]
     fn downscales_with_lanczos3_preserving_aspect() {
-        let img = RgbImage::from_pixel(256, 128, Rgb([100, 150, 200]));
+        let img = RgbImage::from_pixel(800, 400, Rgb([100, 150, 200]));
         let mut png_bytes = Vec::new();
         img.write_to(&mut Cursor::new(&mut png_bytes), ImageFormat::Png)
             .unwrap();
 
-        let art = CoverArt::from_bytes(&png_bytes, 128).unwrap();
-        assert_eq!((art.width, art.height), (128, 64));
-        let grid = art.resample(12, 12);
-        assert_eq!(grid.len(), 12 * 12 * 3);
-        assert_eq!(&grid[0..3], &[100, 150, 200]);
+        let art = CoverArt::from_bytes(&png_bytes, 640).unwrap();
+        let decoded = art.into_dynamic_image();
+        assert_eq!((decoded.width(), decoded.height()), (640, 320));
+        assert_eq!(decoded.to_rgb8().get_pixel(0, 0).0, [100, 150, 200]);
     }
 }
