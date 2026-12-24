@@ -7,6 +7,8 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 
 const API_BASE: &str = "https://api.spotify.com/v1";
+// Spotify 2026 Dev Mode caps /v1/search limit at 10 (returns 400 "Invalid limit" above 10).
+const SEARCH_LIMIT: u8 = 10;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Track {
@@ -112,7 +114,7 @@ impl SpotifyClient {
         }
         if !status.is_success() {
             let body = resp.text().await.unwrap_or_default();
-            bail!("Spotify API {status}: {body}");
+            bail!("{}", format_api_error(status, &body));
         }
         let text = resp.text().await.unwrap_or_default();
         if text.is_empty() {
@@ -242,8 +244,7 @@ impl SpotifyClient {
         if trimmed.is_empty() {
             return Ok(SearchResults::default());
         }
-        let encoded = crate::auth::percent_encode(trimmed);
-        let url = format!("{API_BASE}/search?q={encoded}&type=track,album,artist&limit=20");
+        let url = build_search_url(trimmed);
         let json = self.request_json(Method::GET, &url).await?;
 
         let mut results = SearchResults::default();
@@ -296,6 +297,28 @@ impl SpotifyClient {
         let url = format!("{API_BASE}/me/library?uris={encoded}");
         self.request_json(Method::PUT, &url).await?;
         Ok(())
+    }
+}
+
+fn build_search_url(query: &str) -> String {
+    let encoded = crate::auth::percent_encode(query);
+    format!("{API_BASE}/search?q={encoded}&type=track,album,artist&limit={SEARCH_LIMIT}")
+}
+
+fn format_api_error(status: reqwest::StatusCode, body: &str) -> String {
+    if let Ok(json) = serde_json::from_str::<Value>(body) {
+        if let Some(msg) = json["error"]["message"].as_str().map(str::trim) {
+            if !msg.is_empty() {
+                let single_line = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+                return format!("Spotify API {status}: {single_line}");
+            }
+        }
+    }
+    let single_line = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single_line.is_empty() {
+        format!("Spotify API {status}")
+    } else {
+        format!("Spotify API {status}: {single_line}")
     }
 }
 
@@ -393,5 +416,30 @@ mod tests {
         assert_eq!(tracks[0].artist, "Alice, Bob");
         assert_eq!(tracks[1].title, "Legacy Schema Song");
         assert_eq!(tracks[1].duration_ms, 180000);
+    }
+
+    #[test]
+    fn search_url_caps_limit_at_ten() {
+        let url = build_search_url("daft punk");
+        assert!(url.contains("q=daft%20punk"));
+        assert!(url.contains("type=track,album,artist"));
+        assert!(url.ends_with("&limit=10"));
+    }
+
+    #[test]
+    fn api_error_formatter_extracts_message_single_line() {
+        let json_body = "{\n  \"error\": {\n    \"status\": 400,\n    \"message\": \"Invalid limit\"\n  }\n}";
+        assert_eq!(
+            format_api_error(reqwest::StatusCode::BAD_REQUEST, json_body),
+            "Spotify API 400 Bad Request: Invalid limit"
+        );
+        assert_eq!(
+            format_api_error(reqwest::StatusCode::BAD_GATEWAY, "upstream\n  timeout"),
+            "Spotify API 502 Bad Gateway: upstream timeout"
+        );
+        assert_eq!(
+            format_api_error(reqwest::StatusCode::NOT_FOUND, "   "),
+            "Spotify API 404 Not Found"
+        );
     }
 }
