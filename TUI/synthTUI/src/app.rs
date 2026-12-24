@@ -2,7 +2,7 @@ use crate::{
     audio::{AudioDevice, list_audio_devices},
     config::Config,
     lyrics::{LyricsState, fetch_lyrics},
-    player::{LibrespotEvent, PlaybackQueue, PlayerEngine},
+    player::{PlaybackQueue, PlayerEngine, PlayerEvent},
     spotify::{PlaylistSummary, SearchResults, SpotifyClient, Track},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -92,6 +92,12 @@ pub struct App {
     pub device_idx: usize,
     pub active_device_id: Option<String>,
 
+    // Soloist state
+    pub soloist_logged_in: bool,
+    pub soloist_device_name: String,
+    pub audio_quality: Option<String>,
+    pub pending_device_switch: Option<Option<String>>,
+
     // Status bar
     pub status: String,
     pub status_is_error: bool,
@@ -111,6 +117,7 @@ impl App {
             .position(|d| d.id == active_device_id)
             .unwrap_or(0);
         let volume = config.volume;
+        let soloist_device_name = config.soloist_device_name.clone();
 
         Self {
             config,
@@ -146,6 +153,10 @@ impl App {
             devices,
             device_idx,
             active_device_id,
+            soloist_logged_in: false,
+            soloist_device_name,
+            audio_quality: None,
+            pending_device_switch: None,
             status: "Press ? for help • Enter to play • / to search".to_string(),
             status_is_error: false,
         }
@@ -251,39 +262,62 @@ impl App {
         }
     }
 
-    pub fn handle_player_event(&mut self, event: LibrespotEvent) {
+    pub fn handle_player_event(&mut self, event: PlayerEvent) {
         match event {
-            LibrespotEvent::Loading { .. } => {
+            PlayerEvent::AuthState {
+                logged_in,
+                is_active: _,
+                device_name,
+            } => {
+                let was_logged_in = self.soloist_logged_in;
+                self.soloist_logged_in = logged_in;
+                if !device_name.is_empty() {
+                    self.soloist_device_name = device_name;
+                }
+                if !logged_in {
+                    self.set_status(format!(
+                        "Not paired — open Spotify app on same LAN → Connect → '{}'",
+                        self.soloist_device_name
+                    ));
+                } else if !was_logged_in || (!self.is_playing && !self.is_loading_track) {
+                    self.set_status(format!("Soloist connected ({})", self.soloist_device_name));
+                }
+            }
+            PlayerEvent::Loading => {
                 self.is_loading_track = true;
                 self.set_status("Buffering...");
             }
-            LibrespotEvent::Playing { position_ms, .. } => {
+            PlayerEvent::Playing {
+                position_ms,
+                quality,
+            } => {
                 self.is_loading_track = false;
                 self.consecutive_failures = 0;
                 self.is_playing = true;
-                self.position_ms = position_ms as u64;
+                self.position_ms = position_ms;
                 self.position_updated_at = Some(Instant::now());
+                if quality.is_some() {
+                    self.audio_quality = quality;
+                }
             }
-            LibrespotEvent::Paused { position_ms, .. } => {
+            PlayerEvent::Paused { position_ms } => {
                 self.is_loading_track = false;
                 self.is_playing = false;
-                self.position_ms = position_ms as u64;
+                self.position_ms = position_ms;
                 self.position_updated_at = None;
             }
-            LibrespotEvent::Stopped { .. } => {
+            PlayerEvent::Stopped => {
                 self.is_loading_track = false;
                 self.is_playing = false;
                 self.position_updated_at = None;
             }
-            LibrespotEvent::PositionChanged { position_ms, .. }
-            | LibrespotEvent::Seeked { position_ms, .. }
-            | LibrespotEvent::PositionCorrection { position_ms, .. } => {
-                self.position_ms = position_ms as u64;
+            PlayerEvent::PositionChanged { position_ms } => {
+                self.position_ms = position_ms;
                 if self.is_playing {
                     self.position_updated_at = Some(Instant::now());
                 }
             }
-            LibrespotEvent::EndOfTrack { .. } => {
+            PlayerEvent::EndOfTrack => {
                 if let Some(next) = self.queue.next(true) {
                     self.start_track(&next);
                 } else {
@@ -293,21 +327,32 @@ impl App {
                     self.set_status("Queue finished");
                 }
             }
-            LibrespotEvent::Unavailable { .. } => {
+            PlayerEvent::Unavailable { reason } => {
                 self.is_loading_track = false;
+                if !self.soloist_logged_in {
+                    self.is_playing = false;
+                    self.position_updated_at = None;
+                    self.set_error(format!("Unavailable: {reason}"));
+                    return;
+                }
                 self.consecutive_failures = self.consecutive_failures.saturating_add(1);
                 if self.consecutive_failures >= 3 {
                     self.is_playing = false;
                     self.position_updated_at = None;
-                    self.set_error("Playback failed 3 times in a row (see ~/.cache/synthtui/synthtui.log)");
+                    self.set_error(format!(
+                        "Playback failed 3 times in a row ({reason}); see ~/.cache/synthtui/synthtui.log"
+                    ));
                 } else {
-                    self.set_error("Track unavailable; skipping...");
+                    self.set_error(format!("Unavailable: {reason}; skipping..."));
                     if let Some(next) = self.queue.next(true) {
                         self.start_track(&next);
                     }
                 }
             }
-            _ => {}
+            PlayerEvent::VolumeChanged { volume } => {
+                self.volume = volume;
+                self.config.volume = volume;
+            }
         }
     }
 
@@ -675,11 +720,11 @@ impl App {
                 }
                 View::Devices => {
                     if let Some(dev) = self.devices.get(self.device_idx).cloned() {
-                        self.active_device_id = dev.id.clone();
-                        self.config.audio_device = dev.id.clone();
-                        self.player.set_audio_device(dev.id);
-                        let _ = self.config.save();
-                        self.set_status(format!("Audio output: {} ({})", dev.label, dev.backend));
+                        self.pending_device_switch = Some(dev.id);
+                        self.set_status(format!(
+                            "Switching audio output to {} ({})...",
+                            dev.label, dev.backend
+                        ));
                     }
                 }
                 View::Lyrics => {}

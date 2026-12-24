@@ -12,6 +12,7 @@ use ratatui::{
 };
 
 const GREEN: Color = Color::Rgb(29, 185, 84);
+const AMBER: Color = Color::Rgb(245, 179, 66);
 const BG: Color = Color::Rgb(18, 18, 18);
 const SURFACE: Color = Color::Rgb(26, 26, 26);
 const BORDER_DIM: Color = Color::Rgb(64, 64, 64);
@@ -22,12 +23,13 @@ pub fn render(frame: &mut Frame, app: &App) {
     let area = frame.area();
     frame.render_widget(Block::default().style(Style::default().bg(BG)), area);
 
+    let now_playing_height = if app.soloist_logged_in { 5 } else { 6 };
     let root = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Length(3),
             Constraint::Min(8),
-            Constraint::Length(5),
+            Constraint::Length(now_playing_height),
         ])
         .split(area);
 
@@ -72,7 +74,7 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
         Span::styled("● ", Style::default().fg(GREEN).add_modifier(Modifier::BOLD)),
         Span::styled("synthTUI", Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
     ]))
-    .block(panel_block("Spotify Local", false));
+    .block(panel_block("Spotify Soloist", false));
     frame.render_widget(brand, chunks[0]);
 
     let tabs = Tabs::new(titles)
@@ -410,7 +412,7 @@ fn render_devices(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
 
     let list = List::new(items)
         .block(panel_block(
-            "Local Audio Output Devices (in-TUI playback only)",
+            "Local PipeWire Output Devices (restarts Soloist)",
             focused,
         ))
         .highlight_style(
@@ -432,14 +434,28 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let rows = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([
-            Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Length(1),
-        ])
-        .split(inner);
+    let (top_row, banner_row, gauge_row, status_row) = if app.soloist_logged_in {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Length(1),
+                Constraint::Length(1),
+            ])
+            .split(inner);
+        (rows[0], None, rows[1], rows[2])
+    } else {
+        let rows = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([
+                Constraint::Length(1),
+                Constraint::Length(1),
+                Constraint::Length(1),
+                Constraint::Length(1),
+            ])
+            .split(inner);
+        (rows[0], Some(rows[1]), rows[2], rows[3])
+    };
 
     let (title, artist) = match app.queue.current_track() {
         Some(t) => (t.title.as_str(), t.artist.as_str()),
@@ -461,8 +477,8 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
 
     let top = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(20), Constraint::Length(28)])
-        .split(rows[0]);
+        .constraints([Constraint::Min(20), Constraint::Length(42)])
+        .split(top_row);
 
     let info = Paragraph::new(Line::from(vec![
         Span::styled(format!("{play_icon} "), Style::default().fg(GREEN).add_modifier(Modifier::BOLD)),
@@ -471,23 +487,51 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
     ]));
     frame.render_widget(info, top[0]);
 
-    let badges = Paragraph::new(Line::from(vec![
-        Span::styled(
-            format!("{shuffle} "),
-            Style::default().fg(if app.queue.shuffle { GREEN } else { MUTED }),
-        ),
-        Span::styled(
-            format!("{repeat}  "),
-            Style::default().fg(if app.queue.repeat != RepeatMode::Off {
-                GREEN
-            } else {
-                MUTED
-            }),
-        ),
-        Span::styled(format!("VOL {:>3}%", app.volume), Style::default().fg(TEXT)),
-    ]))
-    .alignment(Alignment::Right);
+    let mut badge_spans = Vec::new();
+    if !app.soloist_logged_in {
+        badge_spans.push(Span::styled(
+            "PAIR NEEDED  ",
+            Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+        ));
+    } else if let Some(q) = &app.audio_quality {
+        badge_spans.push(Span::styled(
+            format!("{}  ", q.replace('_', " ").to_uppercase()),
+            Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+        ));
+    }
+    badge_spans.push(Span::styled(
+        format!("{shuffle} "),
+        Style::default().fg(if app.queue.shuffle { GREEN } else { MUTED }),
+    ));
+    badge_spans.push(Span::styled(
+        format!("{repeat}  "),
+        Style::default().fg(if app.queue.repeat != RepeatMode::Off {
+            GREEN
+        } else {
+            MUTED
+        }),
+    ));
+    badge_spans.push(Span::styled(
+        format!("VOL {:>3}%", app.volume),
+        Style::default().fg(TEXT),
+    ));
+
+    let badges = Paragraph::new(Line::from(badge_spans)).alignment(Alignment::Right);
     frame.render_widget(badges, top[1]);
+
+    if let Some(banner_area) = banner_row {
+        let banner = Paragraph::new(Line::from(vec![
+            Span::styled("⚠ Pair once: ", Style::default().fg(AMBER).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!(
+                    "open Spotify app on same LAN → Connect → '{}'",
+                    app.soloist_device_name
+                ),
+                Style::default().fg(AMBER),
+            ),
+        ]));
+        frame.render_widget(banner, banner_area);
+    }
 
     let pos = app.live_position_ms();
     let dur = app.duration_ms.max(1);
@@ -498,7 +542,7 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
         .label(label)
         .gauge_style(Style::default().fg(GREEN).bg(SURFACE))
         .style(Style::default().fg(TEXT));
-    frame.render_widget(gauge, rows[1]);
+    frame.render_widget(gauge, gauge_row);
 
     let status_color = if app.status_is_error {
         Color::LightRed
@@ -512,7 +556,7 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
             Style::default().fg(BORDER_DIM),
         ),
     ]));
-    frame.render_widget(status, rows[2]);
+    frame.render_widget(status, status_row);
 }
 
 fn render_help_modal(frame: &mut Frame, area: Rect) {

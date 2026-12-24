@@ -9,14 +9,14 @@ mod ui;
 
 use anyhow::{Context, Result};
 use app::{App, AppMessage};
-use auth::{StoredToken, connect_librespot, login_web_api, refresh_web_token};
+use auth::{StoredToken, login_web_api, refresh_web_token};
 use config::Config;
 use crossterm::{
     event::{self, Event},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use player::PlayerEngine;
+use player::{PlayerEngine, PlayerEvent};
 use ratatui::{Terminal, backend::CrosstermBackend};
 use spotify::SpotifyClient;
 use std::{
@@ -73,6 +73,7 @@ fn init_logger(echo_stderr: bool) {
 #[tokio::main]
 async fn main() -> Result<()> {
     let force_login = std::env::args().any(|a| a == "--login");
+    let setup_soloist = std::env::args().any(|a| a == "--setup-soloist");
     let diag_mode = std::env::args().any(|a| a == "--diag");
     init_logger(diag_mode);
     let mut config = Config::load();
@@ -84,17 +85,31 @@ async fn main() -> Result<()> {
     let web_token = resolve_web_token(&config, force_login).await?;
     let spotify = SpotifyClient::new(config.client_id.clone(), web_token);
 
-    let session = match connect_librespot(false).await {
-        Ok(s) if !force_login => s,
-        _ => connect_librespot(true).await?,
-    };
-
-    if diag_mode {
-        return run_diag(&spotify, session, &config).await;
+    if player::find_soloist_bin(&config).is_none() {
+        eprintln!("Spotify Soloist binary not found.");
+        eprintln!();
+        eprintln!("Install Soloist (Linux x86_64) to ~/.local/bin/soloist:");
+        eprintln!(
+            "  curl --fail --location -o /tmp/soloist.tar.gz https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz"
+        );
+        eprintln!("  tar -xzf /tmp/soloist.tar.gz -C /tmp");
+        eprintln!("  mkdir -p ~/.local/bin && install -m 755 /tmp/soloist ~/.local/bin/soloist");
+        eprintln!("  rm -f /tmp/soloist.tar.gz /tmp/soloist");
+        eprintln!();
+        eprintln!("Note: Soloist builds expire after 90 days. You can also set \"soloist_bin\" in:");
+        eprintln!("  {}", Config::config_path().display());
+        anyhow::bail!("Spotify Soloist binary not installed");
     }
 
-    let (player, mut player_events) =
-        PlayerEngine::new(session, config.volume, config.audio_device.clone())?;
+    if setup_soloist || !player::has_api_key(&config) {
+        prompt_for_soloist_api_key(&config)?;
+    }
+
+    let (player, mut player_events) = PlayerEngine::start(&config).await?;
+
+    if diag_mode {
+        return run_diag(&spotify, player, player_events).await;
+    }
 
     let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<AppMessage>();
     let mut app = App::new(config, spotify, player, msg_tx);
@@ -109,12 +124,37 @@ async fn main() -> Result<()> {
 
     let result = run_loop(&mut terminal, &mut app, &mut player_events, &mut msg_rx).await;
 
-    // Always restore terminal state cleanly.
+    // Ensure Soloist stops cleanly and restore terminal state.
+    app.player.stop();
     let _ = disable_raw_mode();
     let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
     let _ = terminal.show_cursor();
 
     result
+}
+
+fn prompt_for_soloist_api_key(config: &Config) -> Result<()> {
+    println!("Spotify Soloist API key setup (Premium required)");
+    println!();
+    println!("1. Go to https://developer.spotify.com/dashboard/soloist");
+    println!("2. Accept the terms and generate your personal Soloist API key.");
+    println!("3. Paste your key below (stored via `soloist setup-api-key`).");
+    println!();
+    print!("Soloist API key: ");
+    io::stdout().flush()?;
+
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("Soloist API key cannot be empty");
+    }
+    player::setup_api_key(config, trimmed)?;
+    println!(
+        "Saved Soloist API key under {}",
+        Config::soloist_data_dir().display()
+    );
+    Ok(())
 }
 
 fn prompt_for_client_id(config: &mut Config) -> Result<()> {
@@ -158,17 +198,51 @@ async fn resolve_web_token(config: &Config, force_login: bool) -> Result<StoredT
 
 async fn run_diag(
     spotify: &SpotifyClient,
-    session: librespot_core::session::Session,
-    config: &Config,
+    player: PlayerEngine,
+    mut events: mpsc::UnboundedReceiver<PlayerEvent>,
 ) -> Result<()> {
-    eprintln!("=== diag: username = {} ===", session.username());
+    let auth_deadline = tokio::time::sleep(Duration::from_secs(10));
+    tokio::pin!(auth_deadline);
+    let mut auth_state: Option<(bool, bool, String)> = None;
+
+    while auth_state.is_none() {
+        tokio::select! {
+            Some(ev) = events.recv() => {
+                eprintln!("EVENT: {ev:?}");
+                if let PlayerEvent::AuthState { logged_in, is_active, device_name } = ev {
+                    auth_state = Some((logged_in, is_active, device_name));
+                }
+            }
+            _ = &mut auth_deadline => {
+                eprintln!("=== diag: timed out waiting for auth_state ===");
+                player.stop();
+                return Ok(());
+            }
+        }
+    }
+
+    let (logged_in, is_active, device_name) = auth_state.unwrap();
+    eprintln!(
+        "=== diag: auth_state logged_in={logged_in} is_active={is_active} device_name=\"{device_name}\" ==="
+    );
+    if !logged_in {
+        eprintln!(
+            "Not paired yet. Open the official Spotify app on the same LAN → Connect → '{device_name}'."
+        );
+        player.stop();
+        return Ok(());
+    }
+
     let tracks = spotify.liked_tracks().await?;
     let Some(first) = tracks.first() else {
         eprintln!("No liked tracks found");
+        player.stop();
         return Ok(());
     };
-    eprintln!("=== diag: testing track: {} — {} ({}) ===", first.title, first.artist, first.uri);
-    let (player, mut events) = PlayerEngine::new(session, config.volume, config.audio_device.clone())?;
+    eprintln!(
+        "=== diag: testing track: {} — {} ({}) ===",
+        first.title, first.artist, first.uri
+    );
     player.load_track(first, true, 0)?;
 
     let deadline = tokio::time::sleep(Duration::from_secs(12));
@@ -177,10 +251,10 @@ async fn run_diag(
         tokio::select! {
             Some(ev) = events.recv() => {
                 eprintln!("EVENT: {ev:?}");
-                if matches!(ev, librespot_playback::player::PlayerEvent::Unavailable { .. }) {
+                if matches!(ev, PlayerEvent::Unavailable { .. }) {
                     break;
                 }
-                if matches!(ev, librespot_playback::player::PlayerEvent::Playing { .. }) {
+                if matches!(ev, PlayerEvent::Playing { .. }) {
                     tokio::time::sleep(Duration::from_secs(2)).await;
                     break;
                 }
@@ -198,7 +272,7 @@ async fn run_diag(
 async fn run_loop(
     terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
     app: &mut App,
-    player_events: &mut librespot_playback::player::PlayerEventChannel,
+    player_events: &mut mpsc::UnboundedReceiver<PlayerEvent>,
     msg_rx: &mut mpsc::UnboundedReceiver<AppMessage>,
 ) -> Result<()> {
     let mut tick = tokio::time::interval(Duration::from_millis(120));
@@ -211,6 +285,38 @@ async fn run_loop(
                 while event::poll(Duration::from_millis(0))? {
                     if let Event::Key(key) = event::read()? {
                         app.handle_key(key);
+                    }
+                }
+                if let Some(dev) = app.pending_device_switch.take() {
+                    let was_playing = app.is_playing;
+                    let resume_pos_ms = app.live_position_ms() as u32;
+                    let cur_track = app.queue.current_track().cloned();
+                    terminal.draw(|f| ui::render(f, app))?;
+                    match app.player.set_audio_device(dev.clone()).await {
+                        Ok(()) => {
+                            app.active_device_id = dev.clone();
+                            app.config.audio_device = dev;
+                            let _ = app.config.save();
+                            let label = app
+                                .devices
+                                .iter()
+                                .find(|d| d.id == app.active_device_id)
+                                .map(|d| format!("{} ({})", d.label, d.backend))
+                                .unwrap_or_else(|| "default".to_string());
+                            app.set_status(format!("Audio output: {label}"));
+                            if was_playing {
+                                if let Some(track) = cur_track {
+                                    if let Err(e) =
+                                        app.player.load_track(&track, true, resume_pos_ms)
+                                    {
+                                        app.set_error(format!("Failed to resume track: {e}"));
+                                    }
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            app.set_error(format!("Device switch failed: {e}"));
+                        }
                     }
                 }
             }
