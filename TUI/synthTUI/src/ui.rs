@@ -1,6 +1,7 @@
 use crate::{
     app::{App, Focus, SearchTab, View, format_ms},
     lyrics::{LyricsState, active_lyric_index},
+    palette::Palette,
     player::RepeatMode,
 };
 use ratatui::{
@@ -21,15 +22,6 @@ const BORDER_DIM: Color = Color::Rgb(64, 64, 64);
 const MUTED: Color = Color::Rgb(160, 160, 160);
 const TEXT: Color = Color::Rgb(240, 240, 240);
 const STATUS_TEXT: Color = Color::Rgb(215, 215, 215);
-
-const CRAYON_PALETTE: [(u8, u8, u8); 6] = [
-    (244, 178, 152), // peach
-    (236, 156, 178), // blush
-    (190, 166, 232), // lavender
-    (148, 198, 235), // sky
-    (148, 218, 184), // mint
-    (238, 214, 146), // butter
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RootLayout {
@@ -663,6 +655,7 @@ fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_t
         .map(|tr| track_seed(&tr.id, &tr.title))
         .unwrap_or(0);
     let heights = visualizer_heights(area.width as usize, pos_ms, seed, app.volume, playing);
+    let palette = app.active_palette();
 
     let bottom_y = area.y + area.height;
     let np_top = now_playing_top.clamp(area.y, bottom_y);
@@ -680,7 +673,7 @@ fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_t
         } else {
             0.5
         };
-        let base_crayon = sample_crayon(u + color_drift);
+        let base_crayon = sample_crayon(u + color_drift, &palette);
         let fill_full = (h * full_rows).clamp(0.0, full_rows);
         let fill_np = (h * np_inner_rows).clamp(0.0, np_inner_rows);
 
@@ -799,13 +792,13 @@ fn blend_rgb(base: (u8, u8, u8), tint: (u8, u8, u8), alpha: f32) -> Color {
     Color::Rgb(r, g, b)
 }
 
-fn sample_crayon(t: f32) -> (u8, u8, u8) {
-    let len = CRAYON_PALETTE.len();
+fn sample_crayon(t: f32, palette: &Palette) -> (u8, u8, u8) {
+    let len = palette.len();
     let wrapped = t.rem_euclid(1.0) * len as f32;
     let i0 = wrapped.floor() as usize % len;
     let i1 = (i0 + 1) % len;
     let frac = wrapped - wrapped.floor();
-    lerp_rgb(CRAYON_PALETTE[i0], CRAYON_PALETTE[i1], frac)
+    lerp_rgb(palette[i0], palette[i1], frac)
 }
 
 fn track_seed(id: &str, title: &str) -> u64 {
@@ -962,7 +955,10 @@ mod tests {
                 }
             }
         }
-        assert_eq!(sample_crayon(0.0), sample_crayon(1.0));
+        assert_eq!(
+            sample_crayon(0.0, &crate::palette::DEFAULT_CRAYON_PALETTE),
+            sample_crayon(1.0, &crate::palette::DEFAULT_CRAYON_PALETTE)
+        );
     }
 
     #[test]

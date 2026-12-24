@@ -3,6 +3,7 @@ mod audio;
 mod auth;
 mod config;
 mod lyrics;
+mod palette;
 mod player;
 mod spotify;
 mod ui;

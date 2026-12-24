@@ -18,6 +18,8 @@ pub struct Track {
     pub artist: String,
     pub album: String,
     pub duration_ms: u32,
+    #[serde(default)]
+    pub cover_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +35,7 @@ pub struct AlbumSummary {
     pub name: String,
     pub artist: String,
     pub year: String,
+    pub cover_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -199,7 +202,12 @@ impl SpotifyClient {
         Ok(out)
     }
 
-    pub async fn album_tracks(&self, album_id: &str, album_name: &str) -> Result<Vec<Track>> {
+    pub async fn album_tracks(
+        &self,
+        album_id: &str,
+        album_name: &str,
+        cover_url: Option<&str>,
+    ) -> Result<Vec<Track>> {
         let url = format!("{API_BASE}/albums/{album_id}/tracks?limit=50");
         let json = self.request_json(Method::GET, &url).await?;
         let mut out = Vec::new();
@@ -208,6 +216,9 @@ impl SpotifyClient {
                 if let Some(mut track) = parse_track_obj(item) {
                     if track.album.is_empty() {
                         track.album = album_name.to_string();
+                    }
+                    if track.cover_url.is_none() {
+                        track.cover_url = cover_url.map(ToOwned::to_owned);
                     }
                     out.push(track);
                 }
@@ -258,11 +269,13 @@ impl SpotifyClient {
                     .and_then(|s| s.get(..4))
                     .unwrap_or("")
                     .to_string();
+                let cover_url = pick_palette_cover_url(&item["images"]);
                 results.albums.push(AlbumSummary {
                     id: id.to_string(),
                     name,
                     artist,
                     year,
+                    cover_url,
                 });
             }
         }
@@ -348,6 +361,7 @@ fn parse_track_obj(v: &Value) -> Option<Track> {
     let artist = join_artists(&v["artists"]);
     let album = v["album"]["name"].as_str().unwrap_or("").to_string();
     let duration_ms = v["duration_ms"].as_u64().unwrap_or(0) as u32;
+    let cover_url = pick_palette_cover_url(&v["album"]["images"]);
     Some(Track {
         id: id.to_string(),
         uri,
@@ -355,6 +369,32 @@ fn parse_track_obj(v: &Value) -> Option<Track> {
         artist,
         album,
         duration_ms,
+        cover_url,
+    })
+}
+
+/// Picks the smallest image URL (e.g. Spotify's `64x64` thumbnail) for fast palette extraction.
+/// Falls back to the last non-empty URL when widths are missing (Spotify lists largest -> smallest).
+pub fn pick_palette_cover_url(images: &Value) -> Option<String> {
+    let arr = images.as_array()?;
+    let smallest = arr
+        .iter()
+        .filter_map(|img| {
+            let url = img["url"].as_str().map(str::trim).filter(|s| !s.is_empty())?;
+            let width = img["width"].as_u64().unwrap_or(0);
+            (width > 0).then_some((width, url))
+        })
+        .min_by_key(|(w, _)| *w)
+        .map(|(_, url)| url.to_string());
+    if smallest.is_some() {
+        return smallest;
+    }
+    arr.iter().rev().find_map(|img| {
+        img["url"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
     })
 }
 
@@ -384,7 +424,14 @@ mod tests {
                         "uri": "spotify:track:111",
                         "name": "New Schema Song",
                         "artists": [{"name": "Alice"}, {"name": "Bob"}],
-                        "album": {"name": "Future"},
+                        "album": {
+                            "name": "Future",
+                            "images": [
+                                {"url": "https://i.scdn.co/image/640", "width": 640},
+                                {"url": "https://i.scdn.co/image/300", "width": 300},
+                                {"url": "https://i.scdn.co/image/64", "width": 64}
+                            ]
+                        },
                         "duration_ms": 200000
                     }
                 },
@@ -407,6 +454,35 @@ mod tests {
         assert_eq!(tracks[0].artist, "Alice, Bob");
         assert_eq!(tracks[1].title, "Legacy Schema Song");
         assert_eq!(tracks[1].duration_ms, 180000);
+        assert_eq!(
+            tracks[0].cover_url.as_deref(),
+            Some("https://i.scdn.co/image/64")
+        );
+        assert_eq!(tracks[1].cover_url, None);
+    }
+
+    #[test]
+    fn pick_palette_cover_url_selects_smallest_thumbnail() {
+        let images = json!([
+            {"url": "https://example.com/640.jpg", "width": 640},
+            {"url": "https://example.com/300.jpg", "width": 300},
+            {"url": "https://example.com/64.jpg", "width": 64}
+        ]);
+        assert_eq!(
+            pick_palette_cover_url(&images).as_deref(),
+            Some("https://example.com/64.jpg")
+        );
+
+        let no_widths = json!([
+            {"url": "https://example.com/first.jpg"},
+            {"url": "https://example.com/last.jpg"}
+        ]);
+        assert_eq!(
+            pick_palette_cover_url(&no_widths).as_deref(),
+            Some("https://example.com/last.jpg")
+        );
+
+        assert_eq!(pick_palette_cover_url(&json!([])), None);
     }
 
     #[test]

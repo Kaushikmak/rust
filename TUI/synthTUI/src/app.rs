@@ -2,6 +2,7 @@ use crate::{
     audio::{AudioDevice, list_audio_devices},
     config::Config,
     lyrics::{LyricsState, fetch_lyrics},
+    palette::{DEFAULT_CRAYON_PALETTE, Palette, fetch_cover_palette},
     player::{PlaybackQueue, PlayerEngine, PlayerEvent},
     spotify::{PlaylistSummary, SearchResults, SpotifyClient, Track},
 };
@@ -39,6 +40,7 @@ pub enum AppMessage {
     TracksLoaded { title: String, tracks: Vec<Track> },
     SearchLoaded(SearchResults),
     LyricsLoaded { track_id: String, state: LyricsState },
+    PaletteLoaded { url: String, palette: Palette },
     Status(String),
     Error(String),
 }
@@ -84,6 +86,13 @@ pub struct App {
     pub lyrics: LyricsState,
     pub lyrics_cache: HashMap<String, LyricsState>,
     pub lyrics_scroll: usize,
+
+    // Album cover palette for visualizer (no image rendered)
+    pub palette_url: Option<String>,
+    pub palette_cache: HashMap<String, Palette>,
+    pub current_palette: Palette,
+    pub prev_palette: Palette,
+    pub palette_transition_at: Option<Instant>,
 
     // Local audio output devices
     pub devices: Vec<AudioDevice>,
@@ -147,6 +156,11 @@ impl App {
             lyrics: LyricsState::Idle,
             lyrics_cache: HashMap::new(),
             lyrics_scroll: 0,
+            palette_url: None,
+            palette_cache: HashMap::new(),
+            current_palette: DEFAULT_CRAYON_PALETTE,
+            prev_palette: DEFAULT_CRAYON_PALETTE,
+            palette_transition_at: None,
             devices,
             device_idx,
             active_device_id,
@@ -241,6 +255,12 @@ impl App {
                 {
                     self.lyrics = state;
                     self.lyrics_scroll = 0;
+                }
+            }
+            AppMessage::PaletteLoaded { url, palette } => {
+                self.palette_cache.insert(url.clone(), palette);
+                if self.palette_url.as_deref() == Some(url.as_str()) {
+                    self.set_palette(palette);
                 }
             }
             AppMessage::Status(s) => self.set_status(s),
@@ -353,6 +373,7 @@ impl App {
                 self.is_playing = true;
                 self.set_status(format!("Playing: {} — {}", track.title, track.artist));
                 self.ensure_lyrics_for(track);
+                self.ensure_palette_for(track);
             }
             Err(e) => {
                 self.is_loading_track = false;
@@ -379,6 +400,51 @@ impl App {
                 track_id: track_clone.id,
                 state,
             });
+        });
+    }
+
+    pub fn active_palette(&self) -> Palette {
+        let Some(started) = self.palette_transition_at else {
+            return self.current_palette;
+        };
+        let t = (started.elapsed().as_secs_f32() / 1.0).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            return self.current_palette;
+        }
+        let lerp = |a: u8, b: u8| -> u8 { (a as f32 + (b as f32 - a as f32) * t).round() as u8 };
+        std::array::from_fn(|i| {
+            let p = self.prev_palette[i];
+            let c = self.current_palette[i];
+            (lerp(p.0, c.0), lerp(p.1, c.1), lerp(p.2, c.2))
+        })
+    }
+
+    fn set_palette(&mut self, next: Palette) {
+        self.prev_palette = self.active_palette();
+        self.current_palette = next;
+        self.palette_transition_at = Some(Instant::now());
+    }
+
+    fn ensure_palette_for(&mut self, track: &Track) {
+        let Some(url) = track.cover_url.clone() else {
+            if self.palette_url.take().is_some() || self.current_palette != DEFAULT_CRAYON_PALETTE {
+                self.set_palette(DEFAULT_CRAYON_PALETTE);
+            }
+            return;
+        };
+        if self.palette_url.as_deref() == Some(url.as_str()) {
+            return;
+        }
+        self.palette_url = Some(url.clone());
+        if let Some(cached) = self.palette_cache.get(&url).copied() {
+            self.set_palette(cached);
+            return;
+        }
+        let tx = self.msg_tx.clone();
+        tokio::spawn(async move {
+            if let Ok(palette) = fetch_cover_palette(&url).await {
+                let _ = tx.send(AppMessage::PaletteLoaded { url, palette });
+            }
         });
     }
 
@@ -664,7 +730,10 @@ impl App {
                         let tx = self.msg_tx.clone();
                         self.set_status(format!("Loading album \"{}\"...", album.name));
                         tokio::spawn(async move {
-                            match spotify.album_tracks(&album.id, &album.name).await {
+                            match spotify
+                                .album_tracks(&album.id, &album.name, album.cover_url.as_deref())
+                                .await
+                            {
                                 Ok(tracks) => {
                                     let _ = tx.send(AppMessage::TracksLoaded {
                                         title: format!("Album: {}", album.name),
