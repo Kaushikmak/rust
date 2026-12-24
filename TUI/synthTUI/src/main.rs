@@ -2,6 +2,7 @@ mod app;
 mod audio;
 mod auth;
 mod config;
+mod cover;
 mod lyrics;
 mod player;
 mod spotify;

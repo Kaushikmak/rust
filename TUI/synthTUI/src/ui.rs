@@ -1,5 +1,6 @@
 use crate::{
     app::{App, Focus, SearchTab, View, format_ms},
+    cover::CoverArt,
     lyrics::{LyricsState, active_lyric_index},
     player::RepeatMode,
 };
@@ -111,6 +112,17 @@ fn render_header(frame: &mut Frame, app: &App, area: Rect) {
 
 fn render_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     let focused = app.focus == Focus::Sidebar;
+    let (list_area, cover_slot) = match (app.cover_art.as_ref(), cover_box_dims(area.width, area.height)) {
+        (Some(art), Some((art_w, art_h))) => {
+            let chunks = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Min(5), Constraint::Length(art_h + 2)])
+                .split(area);
+            (chunks[0], Some((art, art_w, art_h, chunks[1])))
+        }
+        _ => (area, None),
+    };
+
     let items: Vec<ListItem> = app
         .playlists
         .iter()
@@ -134,7 +146,83 @@ fn render_sidebar(frame: &mut Frame, app: &App, area: Rect) {
     if !app.playlists.is_empty() {
         state.select(Some(app.sidebar_idx));
     }
-    frame.render_stateful_widget(list, area, &mut state);
+    frame.render_stateful_widget(list, list_area, &mut state);
+
+    if let Some((art, art_w, art_h, cover_area)) = cover_slot {
+        let title = app
+            .queue
+            .current_track()
+            .map(|t| t.album.as_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Cover");
+        render_cover_art(frame, art, title, art_w, art_h, cover_area);
+    }
+}
+
+fn cover_box_dims(area_w: u16, area_h: u16) -> Option<(u16, u16)> {
+    if area_h < 16 || area_w < 14 {
+        return None;
+    }
+    let inner_h = ((area_w - 2) / 2).clamp(5, 11).min(area_h / 2);
+    let inner_w = (inner_h * 2).min(area_w - 2);
+    if inner_w == 0 || inner_h == 0 {
+        return None;
+    }
+    Some((inner_w, inner_h))
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let count = s.chars().count();
+    if count <= max_chars {
+        s.to_string()
+    } else if max_chars == 1 {
+        "…".to_string()
+    } else {
+        let mut out: String = s.chars().take(max_chars - 1).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn render_cover_art(
+    frame: &mut Frame,
+    art: &CoverArt,
+    title: &str,
+    art_w: u16,
+    art_h: u16,
+    area: Rect,
+) {
+    let label = truncate_chars(title, area.width.saturating_sub(4) as usize);
+    let block = panel_block(&label, false);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+
+    let draw_w = art_w.min(inner.width);
+    let draw_h = art_h.min(inner.height);
+    if draw_w == 0 || draw_h == 0 {
+        return;
+    }
+    let ox = inner.x + (inner.width - draw_w) / 2;
+    let oy = inner.y + (inner.height - draw_h) / 2;
+    let target_w = draw_w as u32;
+    let target_h = (draw_h as u32) * 2;
+    let buf = frame.buffer_mut();
+
+    for dy in 0..draw_h {
+        let top_py = (dy as u32) * 2;
+        let bot_py = top_py + 1;
+        for dx in 0..draw_w {
+            let top = art.sample_rgb(dx as u32, top_py, target_w, target_h);
+            let bot = art.sample_rgb(dx as u32, bot_py, target_w, target_h);
+            let cell = &mut buf[(ox + dx, oy + dy)];
+            cell.set_char('▀');
+            cell.set_fg(Color::Rgb(top[0], top[1], top[2]));
+            cell.set_bg(Color::Rgb(bot[0], bot[1], bot[2]));
+        }
+    }
 }
 
 fn render_main(frame: &mut Frame, app: &App, area: Rect) {
@@ -876,5 +964,17 @@ mod tests {
             }
         }
         assert_eq!(sample_crayon(0.0), sample_crayon(1.0));
+    }
+
+    #[test]
+    fn cover_box_dims_square_and_bounded() {
+        assert_eq!(cover_box_dims(13, 24), None);
+        assert_eq!(cover_box_dims(24, 15), None);
+        for (w, h) in [(14, 16), (20, 20), (30, 18), (40, 40)] {
+            let (cw, ch) = cover_box_dims(w, h).expect("expected valid cover dims");
+            assert_eq!(cw, ch * 2, "expected 2:1 cell aspect for ({w}, {h})");
+            assert!(cw <= w - 2, "width {cw} exceeded inner width {}", w - 2);
+            assert!(ch + 2 <= h - 5, "cover height {} left too few library rows for {h}", ch + 2);
+        }
     }
 }
