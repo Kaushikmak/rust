@@ -2,7 +2,7 @@ use crate::{
     audio::{AudioDevice, list_audio_devices},
     config::Config,
     lyrics::{LyricsState, fetch_lyrics},
-    palette::{DEFAULT_CRAYON_PALETTE, Palette, fetch_cover_palette},
+    palette::{DEFAULT_CRAYON_PALETTE, Palette, VisualizerTheme, fetch_cover_palette},
     player::{PlaybackQueue, PlayerEngine, PlayerEvent, RepeatMode},
     spotify::{
         ConnectDevice, PlaybackSnapshot, PlaylistSummary, RepeatState, SearchResults,
@@ -97,7 +97,9 @@ pub struct App {
     // Live PipeWire FFT spectrum capture
     pub spectrum: AudioSpectrum,
 
-    // Album cover palette for visualizer (no image rendered)
+    // Album cover palette & visualizer theme (no image rendered)
+    pub visualizer_theme: VisualizerTheme,
+    pub cover_palette: Option<Palette>,
     pub palette_url: Option<String>,
     pub palette_cache: HashMap<String, Palette>,
     pub current_palette: Palette,
@@ -138,6 +140,14 @@ impl App {
             .iter()
             .position(|d| d.id == active_device_id)
             .unwrap_or(0);
+        let visualizer_theme = config
+            .visualizer_theme
+            .as_deref()
+            .map(VisualizerTheme::from_id)
+            .unwrap_or(VisualizerTheme::CoverArt);
+        let initial_palette = visualizer_theme
+            .fixed_palette()
+            .unwrap_or(DEFAULT_CRAYON_PALETTE);
         let spectrum = AudioSpectrum::start(active_device_id.clone());
         let volume = config.volume;
         let soloist_device_name = config.soloist_device_name.clone();
@@ -174,10 +184,12 @@ impl App {
             lyrics_scroll: 0,
             lyrics_offset_ms: 0,
             spectrum,
+            visualizer_theme,
+            cover_palette: None,
             palette_url: None,
             palette_cache: HashMap::new(),
-            current_palette: DEFAULT_CRAYON_PALETTE,
-            prev_palette: DEFAULT_CRAYON_PALETTE,
+            current_palette: initial_palette,
+            prev_palette: initial_palette,
             palette_transition_at: None,
             devices,
             device_idx,
@@ -304,7 +316,10 @@ impl App {
             AppMessage::PaletteLoaded { url, palette } => {
                 self.palette_cache.insert(url.clone(), palette);
                 if self.palette_url.as_deref() == Some(url.as_str()) {
-                    self.set_palette(palette);
+                    self.cover_palette = Some(palette);
+                    if self.visualizer_theme == VisualizerTheme::CoverArt {
+                        self.set_palette(palette);
+                    }
                 }
             }
             AppMessage::ConnectStateSynced(snap) => self.apply_connect_snapshot(snap),
@@ -456,6 +471,7 @@ impl App {
                 .is_none_or(|prev| prev.id != track.id);
             self.duration_ms = track.duration_ms as u64;
             if changed {
+                self.lyrics_offset_ms = 0;
                 self.ensure_lyrics_for(&track);
                 self.ensure_palette_for(&track);
                 self.remote_track = Some(track);
@@ -475,6 +491,7 @@ impl App {
             self.position_updated_at = Some(Instant::now());
             self.is_playing = true;
             self.remote_track = Some(track.clone());
+            self.lyrics_offset_ms = 0;
             self.ensure_lyrics_for(track);
             self.ensure_palette_for(track);
             self.set_status(format!("Playing: {title} — {artist}"));
@@ -487,6 +504,7 @@ impl App {
         }
 
         self.remote_track = None;
+        self.lyrics_offset_ms = 0;
         self.duration_ms = track.duration_ms as u64;
         self.position_ms = 0;
         self.position_updated_at = Some(Instant::now());
@@ -549,9 +567,27 @@ impl App {
         self.palette_transition_at = Some(Instant::now());
     }
 
+    fn cycle_visualizer_theme(&mut self, forward: bool) {
+        self.visualizer_theme = if forward {
+            self.visualizer_theme.next()
+        } else {
+            self.visualizer_theme.prev()
+        };
+        self.config.visualizer_theme = Some(self.visualizer_theme.id().to_string());
+        let target = match self.visualizer_theme.fixed_palette() {
+            Some(p) => p,
+            None => self.cover_palette.unwrap_or(DEFAULT_CRAYON_PALETTE),
+        };
+        self.set_palette(target);
+        self.set_status(format!("Visualizer theme: {}", self.visualizer_theme.label()));
+    }
+
     fn ensure_palette_for(&mut self, track: &Track) {
         let Some(url) = track.cover_url.clone() else {
-            if self.palette_url.take().is_some() || self.current_palette != DEFAULT_CRAYON_PALETTE {
+            self.cover_palette = None;
+            if self.palette_url.take().is_some()
+                && self.visualizer_theme == VisualizerTheme::CoverArt
+            {
                 self.set_palette(DEFAULT_CRAYON_PALETTE);
             }
             return;
@@ -561,7 +597,10 @@ impl App {
         }
         self.palette_url = Some(url.clone());
         if let Some(cached) = self.palette_cache.get(&url).copied() {
-            self.set_palette(cached);
+            self.cover_palette = Some(cached);
+            if self.visualizer_theme == VisualizerTheme::CoverArt {
+                self.set_palette(cached);
+            }
             return;
         }
         let tx = self.msg_tx.clone();
@@ -730,6 +769,12 @@ impl App {
             KeyCode::Char(']') => self.seek_relative(5_000),
             KeyCode::Char('[') => self.seek_relative(-5_000),
             KeyCode::Char('L') => self.like_current_or_selected(),
+            KeyCode::Right if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.cycle_visualizer_theme(true);
+            }
+            KeyCode::Left if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.cycle_visualizer_theme(false);
+            }
             KeyCode::Char('h') | KeyCode::Left => self.focus = Focus::Sidebar,
             KeyCode::Char('l') | KeyCode::Right => self.focus = Focus::Main,
             KeyCode::Char('j') | KeyCode::Down => self.move_cursor(1),

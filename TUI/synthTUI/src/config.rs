@@ -18,6 +18,8 @@ pub struct Config {
     pub soloist_device_name: String,
     #[serde(default)]
     pub soloist_bin: Option<String>,
+    #[serde(default)]
+    pub visualizer_theme: Option<String>,
 }
 
 fn default_redirect_port() -> u16 {
@@ -41,6 +43,7 @@ impl Default for Config {
             audio_device: None,
             soloist_device_name: default_device_name(),
             soloist_bin: None,
+            visualizer_theme: None,
         }
     }
 }

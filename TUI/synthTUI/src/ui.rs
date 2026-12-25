@@ -943,8 +943,8 @@ fn smooth_heights(raw: &[f32]) -> Vec<f32> {
 }
 
 fn render_help_modal(frame: &mut Frame, area: Rect) {
-    let w = 58.min(area.width.saturating_sub(4));
-    let h = 18.min(area.height.saturating_sub(6).max(1));
+    let w = 62.min(area.width.saturating_sub(4));
+    let h = 19.min(area.height.saturating_sub(5).max(1));
     if w == 0 || h == 0 {
         return;
     }
@@ -968,6 +968,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect) {
         Line::from("  n / p              Next / Previous track"),
         Line::from("  [ / ]              Seek -5s / +5s"),
         Line::from("  { / }              Lyrics sync offset -250ms / +250ms"),
+        Line::from("  Ctrl+← / Ctrl+→    Prev / Next visualizer theme"),
         Line::from("  - / +              Volume -5% / +5%"),
         Line::from("  s / r              Toggle Shuffle / Cycle Repeat"),
         Line::from("  a / d              Queue track / Remove from queue"),

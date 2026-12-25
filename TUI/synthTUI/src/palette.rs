@@ -13,6 +13,128 @@ pub const DEFAULT_CRAYON_PALETTE: Palette = [
     (238, 214, 146), // butter
 ];
 
+pub const AURORA_PALETTE: Palette = [
+    (128, 214, 202), // teal
+    (132, 208, 232), // cyan
+    (138, 218, 176), // emerald
+    (152, 162, 228), // indigo
+    (148, 222, 208), // seafoam
+    (168, 202, 236), // soft aqua
+];
+
+pub const SUNSET_PALETTE: Palette = [
+    (242, 198, 134), // amber
+    (242, 156, 138), // coral
+    (232, 146, 172), // rose
+    (188, 146, 196), // plum
+    (244, 180, 146), // peach
+    (236, 214, 148), // warm gold
+];
+
+pub const OCEAN_PALETTE: Palette = [
+    (124, 158, 224), // deep blue
+    (146, 198, 236), // sky
+    (142, 216, 206), // seafoam
+    (210, 220, 232), // pearl
+    (136, 182, 228), // cerulean
+    (168, 208, 226), // mist
+];
+
+pub const NEON_SYNTH_PALETTE: Palette = [
+    (236, 136, 214), // magenta
+    (182, 142, 240), // violet
+    (122, 224, 238), // electric cyan
+    (136, 232, 194), // mint
+    (218, 156, 234), // soft orchid
+    (136, 176, 242), // laser blue
+];
+
+pub const MONOCHROME_PALETTE: Palette = [
+    (206, 210, 218), // soft silver
+    (188, 204, 220), // ice
+    (148, 156, 168), // slate
+    (220, 222, 226), // pearl
+    (168, 174, 184), // pewter
+    (186, 194, 206), // cool mist
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VisualizerTheme {
+    CoverArt,
+    PastelCrayon,
+    Aurora,
+    Sunset,
+    Ocean,
+    NeonSynth,
+    Monochrome,
+}
+
+impl VisualizerTheme {
+    pub const ALL: [VisualizerTheme; 7] = [
+        VisualizerTheme::CoverArt,
+        VisualizerTheme::PastelCrayon,
+        VisualizerTheme::Aurora,
+        VisualizerTheme::Sunset,
+        VisualizerTheme::Ocean,
+        VisualizerTheme::NeonSynth,
+        VisualizerTheme::Monochrome,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            VisualizerTheme::CoverArt => "cover",
+            VisualizerTheme::PastelCrayon => "crayon",
+            VisualizerTheme::Aurora => "aurora",
+            VisualizerTheme::Sunset => "sunset",
+            VisualizerTheme::Ocean => "ocean",
+            VisualizerTheme::NeonSynth => "neon",
+            VisualizerTheme::Monochrome => "mono",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VisualizerTheme::CoverArt => "Cover Art",
+            VisualizerTheme::PastelCrayon => "Pastel Crayon",
+            VisualizerTheme::Aurora => "Aurora",
+            VisualizerTheme::Sunset => "Sunset",
+            VisualizerTheme::Ocean => "Ocean",
+            VisualizerTheme::NeonSynth => "Neon Synth",
+            VisualizerTheme::Monochrome => "Monochrome",
+        }
+    }
+
+    pub fn from_id(s: &str) -> Self {
+        let lower = s.trim().to_ascii_lowercase();
+        Self::ALL
+            .into_iter()
+            .find(|t| t.id() == lower)
+            .unwrap_or(VisualizerTheme::CoverArt)
+    }
+
+    pub fn fixed_palette(self) -> Option<Palette> {
+        match self {
+            VisualizerTheme::CoverArt => None,
+            VisualizerTheme::PastelCrayon => Some(DEFAULT_CRAYON_PALETTE),
+            VisualizerTheme::Aurora => Some(AURORA_PALETTE),
+            VisualizerTheme::Sunset => Some(SUNSET_PALETTE),
+            VisualizerTheme::Ocean => Some(OCEAN_PALETTE),
+            VisualizerTheme::NeonSynth => Some(NEON_SYNTH_PALETTE),
+            VisualizerTheme::Monochrome => Some(MONOCHROME_PALETTE),
+        }
+    }
+
+    pub fn next(self) -> Self {
+        let idx = Self::ALL.iter().position(|&t| t == self).unwrap_or(0);
+        Self::ALL[(idx + 1) % Self::ALL.len()]
+    }
+
+    pub fn prev(self) -> Self {
+        let idx = Self::ALL.iter().position(|&t| t == self).unwrap_or(0);
+        Self::ALL[(idx + Self::ALL.len() - 1) % Self::ALL.len()]
+    }
+}
+
 const HUE_BINS: usize = 12;
 const SAMPLE_SIZE: u32 = 32;
 const SAT_MIN: f32 = 0.42;
@@ -251,5 +373,21 @@ mod tests {
             extract_pastel_palette(&encode_png(&gray)).unwrap(),
             DEFAULT_CRAYON_PALETTE
         );
+    }
+
+    #[test]
+    fn visualizer_themes_cycle_forward_and_backward() {
+        let start = VisualizerTheme::CoverArt;
+        let mut cur = start;
+        for _ in 0..VisualizerTheme::ALL.len() {
+            let next = cur.next();
+            assert_eq!(next.prev(), cur);
+            cur = next;
+        }
+        assert_eq!(cur, start);
+        assert_eq!(VisualizerTheme::from_id("aurora"), VisualizerTheme::Aurora);
+        assert_eq!(VisualizerTheme::from_id("unknown"), VisualizerTheme::CoverArt);
+        assert!(VisualizerTheme::CoverArt.fixed_palette().is_none());
+        assert!(VisualizerTheme::NeonSynth.fixed_palette().is_some());
     }
 }
