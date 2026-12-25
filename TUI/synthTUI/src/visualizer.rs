@@ -11,8 +11,9 @@ use std::{
 };
 
 pub const BAND_COUNT: usize = 32;
-const FFT_SIZE: usize = 512;
-const SAMPLE_RATE: f32 = 16_000.0;
+const FFT_SIZE: usize = 1024;
+const HOP_SIZE: usize = 512;
+const SAMPLE_RATE: f32 = 22_050.0;
 
 #[derive(Debug, Clone)]
 struct SpectrumSnapshot {
@@ -68,11 +69,12 @@ impl AudioSpectrum {
         }
     }
 
-    /// Returns the live normalized bands if recent monitor audio was captured.
+    /// Returns the live smoothed FFT bands (32 log-spaced frequencies) from real
+    /// PipeWire sink-monitor audio, or `None` when silent (bars settle flat — never fake waves).
     pub fn live_bands(&self) -> Option<[f32; BAND_COUNT]> {
         let guard = self.state.lock().ok()?;
         let last = guard.last_signal_at?;
-        if last.elapsed().as_millis() > 750 {
+        if last.elapsed().as_millis() > 1_200 {
             return None;
         }
         Some(guard.bands)
@@ -93,9 +95,9 @@ fn spawn_pw_monitor(target_sink: Option<&str>) -> Option<Child> {
     cmd.args([
         "--raw",
         "--format=s16",
-        "--rate=16000",
+        "--rate=22050",
         "--channels=1",
-        "--latency=30ms",
+        "--latency=25ms",
         "-P",
         "{ stream.capture.sink = true }",
     ]);
@@ -143,39 +145,49 @@ fn run_capture_loop(
     }
 
     let window = hann_window(FFT_SIZE);
-    let mut raw = vec![0u8; FFT_SIZE * 2];
+    let mut hop_raw = vec![0u8; HOP_SIZE * 2];
+    let mut ring = vec![0.0f32; FFT_SIZE];
     let mut samples = vec![0.0f32; FFT_SIZE];
     let mut smoothed = [0.0f32; BAND_COUNT];
-    let mut peak_env = 0.08f32;
+    let mut peak_env = 0.04f32;
 
     while !stop.load(Ordering::Relaxed) {
-        if stdout.read_exact(&mut raw).is_err() {
+        if stdout.read_exact(&mut hop_raw).is_err() {
             break;
         }
+        // Shift sliding window by HOP_SIZE (50% overlap -> ~43 FFT updates/sec).
+        ring.copy_within(HOP_SIZE..FFT_SIZE, 0);
         let mut rms_sq = 0.0f32;
-        for (i, chunk) in raw.chunks_exact(2).enumerate() {
+        for (i, chunk) in hop_raw.chunks_exact(2).enumerate() {
             let s = i16::from_le_bytes([chunk[0], chunk[1]]) as f32 / i16::MAX as f32;
             rms_sq += s * s;
-            samples[i] = s * window[i];
+            ring[FFT_SIZE - HOP_SIZE + i] = s;
         }
-        let rms = (rms_sq / FFT_SIZE as f32).sqrt();
+        for i in 0..FFT_SIZE {
+            samples[i] = ring[i] * window[i];
+        }
+        let rms = (rms_sq / HOP_SIZE as f32).sqrt();
         let raw_bands = compute_log_bands(&samples, SAMPLE_RATE);
 
         let frame_peak = raw_bands.iter().copied().fold(0.0f32, f32::max);
         if frame_peak > peak_env {
-            peak_env = peak_env * 0.6 + frame_peak * 0.4;
+            peak_env = peak_env * 0.45 + frame_peak * 0.55;
         } else {
-            peak_env = (peak_env * 0.992).max(0.08);
+            peak_env = (peak_env * 0.975).max(0.04);
         }
 
-        let has_signal = rms > 0.0015 || frame_peak > 0.015;
+        let has_signal = rms > 0.0008 || frame_peak > 0.008;
         for (dst, &val) in smoothed.iter_mut().zip(raw_bands.iter()) {
-            let norm = (val / peak_env).clamp(0.0, 1.0).powf(0.75);
-            // Snappy attack, silky decay.
-            if norm > *dst {
-                *dst = *dst * 0.35 + norm * 0.65;
+            let norm = if has_signal {
+                (val / peak_env).clamp(0.0, 1.0).powf(0.65)
             } else {
-                *dst = *dst * 0.78 + norm * 0.22;
+                0.0
+            };
+            // Snappy attack on beats/transients, smooth musical decay.
+            if norm > *dst {
+                *dst = *dst * 0.25 + norm * 0.75;
+            } else {
+                *dst = *dst * 0.80 + norm * 0.20;
             }
         }
 
@@ -217,23 +229,27 @@ pub fn compute_log_bands(samples: &[f32], sample_rate: f32) -> [f32; BAND_COUNT]
 
     let half = n / 2;
     let bin_hz = sample_rate / n as f32;
-    let f_min = 45.0f32;
-    let f_max = (sample_rate * 0.46).max(f_min + 1.0);
+    let f_min = 40.0f32;
+    let f_max = (sample_rate * 0.45).max(f_min + 1.0);
     let ratio = (f_max / f_min).powf(1.0 / BAND_COUNT as f32);
 
     let mut bands = [0.0f32; BAND_COUNT];
     for (b, slot) in bands.iter_mut().enumerate() {
         let lo_hz = f_min * ratio.powi(b as i32);
         let hi_hz = f_min * ratio.powi(b as i32 + 1);
-        let lo = ((lo_hz / bin_hz).floor() as usize).clamp(1, half - 1);
-        let hi = ((hi_hz / bin_hz).ceil() as usize).clamp(lo + 1, half);
+        let center_hz = (lo_hz * hi_hz).sqrt();
+        let lo_f = lo_hz / bin_hz;
+        let hi_f = hi_hz / bin_hz;
+        let lo = (lo_f.floor() as usize).clamp(1, half - 1);
+        let hi = (hi_f.ceil() as usize).clamp(lo + 1, half);
         let mut sum = 0.0f32;
         for k in lo..hi {
             sum += (re[k] * re[k] + im[k] * im[k]).sqrt();
         }
-        let avg = sum / (hi - lo) as f32;
-        // Scale to comfortable perceptual magnitude range.
-        *slot = avg / (n as f32 * 0.25);
+        // Subtle treble tilt so hi-hats/vocals balance naturally against louder bass.
+        let tilt = (center_hz / 300.0).sqrt().clamp(0.7, 2.2);
+        let avg = (sum / (hi - lo) as f32) * tilt;
+        *slot = avg / (n as f32 * 0.22);
     }
     bands
 }

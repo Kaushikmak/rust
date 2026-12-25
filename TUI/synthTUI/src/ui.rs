@@ -683,19 +683,16 @@ fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_t
     if area.width == 0 || area.height == 0 {
         return;
     }
+    // Strictly FFT-driven from real PipeWire monitor audio — never fake/random sine waves.
     let live_bands = app.spectrum.live_bands();
-    let playing = (app.is_playing && !app.is_loading_track) || live_bands.is_some();
-    let pos_ms = app.live_position_ms();
-    let t = pos_ms as f32 / 1000.0;
-    let seed = app
-        .displayed_track()
-        .map(|tr| track_seed(&tr.id, &tr.title))
-        .unwrap_or(0);
+    let has_audio = live_bands.is_some();
     let heights = match live_bands {
         Some(bands) => interpolate_spectrum_bands(&bands, area.width as usize),
-        None => visualizer_heights(area.width as usize, pos_ms, seed, app.volume, playing),
+        None => vec![0.0; area.width as usize],
     };
     let palette = app.active_palette();
+    let pos_ms = app.live_position_ms();
+    let t = pos_ms as f32 / 1000.0;
 
     let bottom_y = area.y + area.height;
     let np_top = now_playing_top.clamp(area.y, bottom_y);
@@ -703,7 +700,7 @@ fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_t
     let np_inner_bottom = bottom_y.saturating_sub(1);
     let np_inner_rows = np_inner_bottom.saturating_sub(np_inner_top).max(1) as f32;
     let full_rows = area.height as f32;
-    let color_drift = if playing { t * 0.035 } else { 0.0 };
+    let color_drift = if has_audio { t * 0.03 } else { 0.0 };
     const BLOCKS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
     const COOL_MIST: (u8, u8, u8) = (176, 202, 234);
 
@@ -730,23 +727,23 @@ fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_t
             let cell = &mut buf[(area.x + dx as u16, y)];
 
             if y < np_top {
-                // Upper app canvas: whisper-soft aurora wash + faint rising equalizer glow (never touches char).
+                // Upper app canvas: whisper-soft aurora wash + faint rising FFT glow (never touches char).
                 let row_from_bottom = (np_top - 1 - y) as f32;
-                let wave = 0.5 + 0.5 * (u * 5.0 - t * 0.45 + v * 3.5).sin();
-                let alpha = upper_zone_alpha(fill_full, row_from_bottom, wave, playing);
+                let wave = 0.5 + 0.5 * (u * 5.0 - t * 0.35 + v * 3.5).sin();
+                let alpha = upper_zone_alpha(fill_full, row_from_bottom, wave, has_audio);
                 cell.set_bg(blend_rgb(BG_RGB, crayon, alpha));
             } else if y < np_inner_top || y >= np_inner_bottom {
                 // Now Playing border rows: soft pastel bg only so border lines remain crisp.
-                let border_alpha = if playing { 0.14 } else { 0.03 };
+                let border_alpha = if has_audio { 0.14 } else { 0.03 };
                 cell.set_bg(blend_rgb(BG_RGB, crayon, border_alpha));
             } else {
-                // Now Playing interior: richer cozy crayon equalizer with halo mist and fractional crests.
+                // Now Playing interior: richer cozy FFT equalizer with halo mist and fractional crests.
                 let row_from_bottom = (np_inner_bottom - 1 - y) as f32;
-                if !playing {
+                if !has_audio {
                     if row_from_bottom < 0.5 {
                         cell.set_char('▁');
-                        cell.set_fg(blend_rgb(BG_RGB, crayon, 0.20));
-                        cell.set_bg(blend_rgb(BG_RGB, crayon, 0.05));
+                        cell.set_fg(blend_rgb(BG_RGB, crayon, 0.16));
+                        cell.set_bg(blend_rgb(BG_RGB, crayon, 0.04));
                     } else {
                         cell.set_bg(blend_rgb(BG_RGB, crayon, 0.03));
                     }
@@ -841,59 +838,6 @@ fn sample_crayon(t: f32, palette: &Palette) -> (u8, u8, u8) {
     lerp_rgb(palette[i0], palette[i1], frac)
 }
 
-fn track_seed(id: &str, title: &str) -> u64 {
-    let mut h: u64 = 0xcbf29ce484222325;
-    for b in id.bytes().chain(std::iter::once(b':')).chain(title.bytes()) {
-        h ^= b as u64;
-        h = h.wrapping_mul(0x100000001b3);
-    }
-    h
-}
-
-// ponytail: playback-synced harmonic visualizer; swap in a PipeWire monitor FFT later for live audio-reactive bars.
-fn visualizer_heights(
-    cols: usize,
-    position_ms: u64,
-    seed: u64,
-    volume: u8,
-    playing: bool,
-) -> Vec<f32> {
-    if cols == 0 {
-        return Vec::new();
-    }
-    if !playing {
-        return vec![0.045; cols];
-    }
-    let vol_scale = 0.45 + 0.55 * (volume.min(100) as f32 / 100.0);
-    let t = position_ms as f32 / 1000.0;
-    let s1 = ((seed & 0xFF) as f32) * 0.031;
-    let s2 = (((seed >> 8) & 0xFF) as f32) * 0.047;
-    let s3 = (((seed >> 16) & 0xFF) as f32) * 0.019;
-
-    let raw: Vec<f32> = (0..cols)
-        .map(|i| {
-            let x = if cols > 1 {
-                i as f32 / (cols - 1) as f32
-            } else {
-                0.5
-            };
-            // Multi-lobe bass/mid/treble spectrum envelope for a musical silhouette.
-            let bass = 0.28 * (-((x - 0.18) / 0.18).powi(2)).exp();
-            let mid = 0.36 * (-((x - 0.50) / 0.24).powi(2)).exp();
-            let treble = 0.26 * (-((x - 0.82) / 0.18).powi(2)).exp();
-            let env = (0.52 + 0.48 * (bass + mid + treble) / 0.40).clamp(0.52, 1.0);
-            let w1 = (x * 9.0 + t * 2.8 + s1).sin() * 0.5 + 0.5;
-            let w2 = (x * 19.0 - t * 4.1 + s2).sin() * 0.5 + 0.5;
-            let w3 = (x * 5.5 + t * 1.6 + s3).cos() * 0.5 + 0.5;
-            let beat = (t * 2.0 + s1).sin().abs().powf(1.5);
-            let val = 0.16 + (0.44 * w1 + 0.26 * w2 + 0.18 * w3) * (0.64 + 0.36 * beat);
-            (val * env * vol_scale).clamp(0.0, 1.0)
-        })
-        .collect();
-
-    smooth_heights(&raw)
-}
-
 fn interpolate_spectrum_bands(bands: &[f32], cols: usize) -> Vec<f32> {
     if cols == 0 || bands.is_empty() {
         return Vec::new();
@@ -984,17 +928,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn visualizer_heights_bounds_paused_and_variation() {
-        let paused = visualizer_heights(48, 12_345, 42, 80, false);
-        assert_eq!(paused.len(), 48);
-        assert!(paused.iter().all(|&h| (0.0..=0.06).contains(&h)));
+    fn interpolated_spectrum_bounds_and_silence() {
+        let silent = [0.0; 32];
+        let out_silent = interpolate_spectrum_bands(&silent, 48);
+        assert_eq!(out_silent.len(), 48);
+        assert!(out_silent.iter().all(|&h| h == 0.0));
 
-        let playing = visualizer_heights(48, 12_345, 42, 80, true);
-        assert_eq!(playing.len(), 48);
-        assert!(playing.iter().all(|&h| (0.0..=1.0).contains(&h)));
-        let min = playing.iter().copied().fold(f32::INFINITY, f32::min);
-        let max = playing.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-        assert!(max - min > 0.12, "expected bar variation, got {min}..{max}");
+        let mut active = [0.0; 32];
+        active[4] = 1.0;
+        active[20] = 0.7;
+        let out_active = interpolate_spectrum_bands(&active, 64);
+        assert_eq!(out_active.len(), 64);
+        assert!(out_active.iter().all(|&h| (0.0..=1.0).contains(&h)));
+        let max = out_active.iter().copied().fold(0.0f32, f32::max);
+        assert!(max > 0.5, "expected interpolated peak from FFT band, got {max}");
     }
 
     #[test]
