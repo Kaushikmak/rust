@@ -298,7 +298,14 @@ async fn run_loop(
                 let spotify = app.spotify.clone();
                 let tx = app.msg_tx.clone();
                 tokio::spawn(async move {
-                    if let Ok(snap) = spotify.playback_state().await {
+                    let started = std::time::Instant::now();
+                    if let Ok(mut snap) = spotify.playback_state().await {
+                        if let Some(s) = snap.as_mut() {
+                            if s.is_playing {
+                                let half_rtt = (started.elapsed().as_millis() as u64 / 2).min(1_000);
+                                s.progress_ms = s.progress_ms.saturating_add(half_rtt);
+                            }
+                        }
                         let _ = tx.send(AppMessage::ConnectStateSynced(snap));
                     }
                 });

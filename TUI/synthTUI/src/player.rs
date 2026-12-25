@@ -26,7 +26,7 @@ use tokio_tungstenite::{connect_async, tungstenite::Message};
 
 const WS_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(10);
 const WS_DISCOVERY_POLL: Duration = Duration::from_millis(50);
-const STATE_POLL_INTERVAL: Duration = Duration::from_secs(2);
+const STATE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const SOLOIST_EXIT_EXPIRED: i32 = 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -300,6 +300,28 @@ fn ws_cmd_to_json(cmd: &WsCmd) -> Vec<Value> {
     }
 }
 
+fn adjust_position_for_timestamp(v: &Value, position_ms: u64) -> u64 {
+    let Some(ts_ms) = v.pointer("/position/timestamp_ms").and_then(|n| n.as_u64()) else {
+        return position_ms;
+    };
+    let speed = v
+        .pointer("/position/speed")
+        .and_then(|n| n.as_f64())
+        .unwrap_or(1.0);
+    if speed <= 0.0 || ts_ms == 0 {
+        return position_ms;
+    }
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(ts_ms);
+    let delta_ms = now_ms.saturating_sub(ts_ms);
+    if delta_ms > 5_000 {
+        return position_ms;
+    }
+    position_ms.saturating_add((delta_ms as f64 * speed).round() as u64)
+}
+
 fn format_quality(v: &Value) -> Option<String> {
     let tier = v.get("tier")?.as_str()?;
     match tier {
@@ -437,7 +459,12 @@ impl SoloistState {
                 let prev_status = self.status;
                 let prev_quality = self.quality.clone();
                 if let Some(pos) = v.pointer("/position/position_ms").and_then(|n| n.as_u64()) {
-                    self.position_ms = pos;
+                    let is_playing = v.get("status").and_then(|s| s.as_str()) == Some("playing");
+                    self.position_ms = if is_playing {
+                        adjust_position_for_timestamp(v, pos)
+                    } else {
+                        pos
+                    };
                 }
                 if let Some(q) = v.get("audio_quality") {
                     self.quality = format_quality(q);
@@ -478,8 +505,15 @@ impl SoloistState {
             }
             "position_sync" => {
                 if let Some(pos) = v.pointer("/position/position_ms").and_then(|n| n.as_u64()) {
-                    self.position_ms = pos;
-                    events.push(PlayerEvent::PositionChanged { position_ms: pos });
+                    let adjusted = if self.status == PlaybackStatus::Playing {
+                        adjust_position_for_timestamp(v, pos)
+                    } else {
+                        pos
+                    };
+                    self.position_ms = adjusted;
+                    events.push(PlayerEvent::PositionChanged {
+                        position_ms: adjusted,
+                    });
                 }
             }
             "volume_changed" => {

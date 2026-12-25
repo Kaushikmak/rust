@@ -18,14 +18,159 @@ pub enum LyricsState {
     NotFound(String),
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct LrcLibResponse {
     #[serde(default)]
     instrumental: bool,
+    #[serde(default, rename = "trackName")]
+    track_name: String,
+    #[serde(default, rename = "artistName")]
+    artist_name: String,
+    #[serde(default, rename = "albumName")]
+    album_name: String,
+    #[serde(default)]
+    duration: Option<f64>,
     #[serde(rename = "syncedLyrics")]
     synced_lyrics: Option<String>,
     #[serde(rename = "plainLyrics")]
     plain_lyrics: Option<String>,
+}
+
+const VERSION_TAGS: &[&str] = &[
+    "live",
+    "remix",
+    "acoustic",
+    "slowed",
+    "sped up",
+    "nightcore",
+    "karaoke",
+    "cover",
+    "reverb",
+    "unplugged",
+    "extended",
+];
+
+fn normalize_text(s: &str) -> String {
+    s.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c.is_whitespace() {
+                c.to_ascii_lowercase()
+            } else {
+                ' '
+            }
+        })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn clean_title(title: &str) -> String {
+    let mut s = title.trim();
+    if let Some((base, _)) = s.split_once(" (") {
+        s = base.trim();
+    }
+    if let Some((base, _)) = s.split_once(" - ") {
+        s = base.trim();
+    }
+    s.to_string()
+}
+
+fn has_good_synced_match(cand: &LrcLibResponse, track: &Track) -> bool {
+    let has_synced = cand
+        .synced_lyrics
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if !has_synced {
+        return false;
+    }
+    let spotify_secs = track.duration_ms as f64 / 1000.0;
+    let duration_ok = cand
+        .duration
+        .is_some_and(|d| (d - spotify_secs).abs() <= 2.5);
+    duration_ok && !has_version_mismatch(&cand.track_name, &track.title)
+}
+
+fn has_version_mismatch(cand_title: &str, spotify_title: &str) -> bool {
+    let c = normalize_text(cand_title);
+    let s = normalize_text(spotify_title);
+    VERSION_TAGS
+        .iter()
+        .any(|tag| c.contains(tag) != s.contains(tag))
+}
+
+fn score_candidate(cand: &LrcLibResponse, track: &Track) -> i32 {
+    let mut score = 0i32;
+    let has_synced = cand
+        .synced_lyrics
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    let has_plain = cand
+        .plain_lyrics
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+
+    if has_synced {
+        score += 1000;
+    } else if has_plain {
+        score += 200;
+    } else if cand.instrumental {
+        score += 100;
+    } else {
+        score -= 500;
+    }
+
+    if let Some(d) = cand.duration {
+        let diff = (d - track.duration_ms as f64 / 1000.0).abs();
+        score += if diff <= 0.5 {
+            300
+        } else if diff <= 1.5 {
+            220
+        } else if diff <= 3.0 {
+            100
+        } else if diff <= 5.0 {
+            0
+        } else if diff <= 12.0 {
+            -180
+        } else {
+            -450
+        };
+    }
+
+    let target_title = normalize_text(&track.title);
+    let cand_title = normalize_text(&cand.track_name);
+    if !cand_title.is_empty() && cand_title == target_title {
+        score += 120;
+    } else if !cand_title.is_empty()
+        && normalize_text(&clean_title(&cand.track_name)) == normalize_text(&clean_title(&track.title))
+    {
+        score += 70;
+    }
+
+    let primary_artist = normalize_text(track.artist.split(',').next().unwrap_or(&track.artist));
+    let cand_artist = normalize_text(&cand.artist_name);
+    if !primary_artist.is_empty() && cand_artist.contains(&primary_artist) {
+        score += 120;
+    }
+
+    let target_album = normalize_text(&track.album);
+    let cand_album = normalize_text(&cand.album_name);
+    if !target_album.is_empty() && !cand_album.is_empty() && cand_album == target_album {
+        score += 80;
+    }
+
+    if has_version_mismatch(&cand.track_name, &track.title) {
+        score -= 350;
+    }
+
+    score
+}
+
+fn pick_best_candidate(candidates: Vec<LrcLibResponse>, track: &Track) -> Option<LrcLibResponse> {
+    candidates
+        .into_iter()
+        .max_by_key(|c| score_candidate(c, track))
+        .filter(|c| score_candidate(c, track) > -200)
 }
 
 pub async fn fetch_lyrics(track: &Track) -> Result<LyricsState> {
@@ -34,7 +179,8 @@ pub async fn fetch_lyrics(track: &Track) -> Result<LyricsState> {
         .build()?;
 
     let primary_artist = track.artist.split(',').next().unwrap_or(&track.artist).trim();
-    let duration_secs = track.duration_ms / 1000;
+    let duration_secs = (track.duration_ms as f64 / 1000.0).round() as u32;
+    let mut candidates: Vec<LrcLibResponse> = Vec::new();
 
     let get_resp = client
         .get("https://lrclib.net/api/get")
@@ -50,30 +196,45 @@ pub async fn fetch_lyrics(track: &Track) -> Result<LyricsState> {
     if let Ok(resp) = get_resp {
         if resp.status().is_success() {
             if let Ok(data) = resp.json::<LrcLibResponse>().await {
-                return Ok(into_state(data, &track.title));
+                if has_good_synced_match(&data, track) {
+                    return Ok(into_state(data, &track.title));
+                }
+                candidates.push(data);
             }
         }
     }
 
-    // Fallback fuzzy search on LRCLIB when exact match misses.
-    let search_resp = client
-        .get("https://lrclib.net/api/search")
-        .query(&[
-            ("track_name", track.title.as_str()),
-            ("artist_name", primary_artist),
-        ])
-        .send()
-        .await?;
+    // Search with full title first, then cleaned base title (strips "(From ...)" / " - Remastered").
+    let mut titles_to_try = vec![track.title.clone()];
+    let cleaned = clean_title(&track.title);
+    if !cleaned.is_empty() && cleaned != track.title.trim() {
+        titles_to_try.push(cleaned);
+    }
 
-    if search_resp.status().is_success() {
-        let items: Vec<LrcLibResponse> = search_resp.json().await.unwrap_or_default();
-        if let Some(best) = items
-            .into_iter()
-            .find(|i| i.synced_lyrics.is_some())
-            .or_else(|| None)
+    for q_title in titles_to_try {
+        if let Ok(resp) = client
+            .get("https://lrclib.net/api/search")
+            .query(&[
+                ("track_name", q_title.as_str()),
+                ("artist_name", primary_artist),
+            ])
+            .send()
+            .await
         {
-            return Ok(into_state(best, &track.title));
+            if resp.status().is_success() {
+                if let Ok(items) = resp.json::<Vec<LrcLibResponse>>().await {
+                    let found_good = items.iter().any(|c| has_good_synced_match(c, track));
+                    candidates.extend(items);
+                    if found_good {
+                        break;
+                    }
+                }
+            }
         }
+    }
+
+    if let Some(best) = pick_best_candidate(candidates, track) {
+        return Ok(into_state(best, &track.title));
     }
 
     Ok(LyricsState::NotFound(format!(
@@ -174,5 +335,39 @@ mod tests {
         assert_eq!(active_lyric_index(&parsed, 5_500), Some(0));
         assert_eq!(active_lyric_index(&parsed, 15_000), Some(1));
         assert_eq!(active_lyric_index(&parsed, 99_000), Some(2));
+    }
+
+    #[test]
+    fn ranks_exact_studio_duration_over_live_version() {
+        let track = Track {
+            id: "t1".to_string(),
+            uri: "spotify:track:t1".to_string(),
+            title: "Midnight City".to_string(),
+            artist: "M83".to_string(),
+            album: "Hurry Up, We're Dreaming".to_string(),
+            duration_ms: 243_000,
+            cover_url: None,
+        };
+        let wrong_live = LrcLibResponse {
+            instrumental: false,
+            track_name: "Midnight City (Live)".to_string(),
+            artist_name: "M83".to_string(),
+            album_name: "Live".to_string(),
+            duration: Some(265.0),
+            synced_lyrics: Some("[00:01.00] Live intro".to_string()),
+            plain_lyrics: None,
+        };
+        let right_studio = LrcLibResponse {
+            instrumental: false,
+            track_name: "Midnight City".to_string(),
+            artist_name: "M83".to_string(),
+            album_name: "Hurry Up, We're Dreaming".to_string(),
+            duration: Some(243.4),
+            synced_lyrics: Some("[00:01.00] Waiting in a car".to_string()),
+            plain_lyrics: None,
+        };
+        let best = pick_best_candidate(vec![wrong_live, right_studio], &track).unwrap();
+        assert_eq!(best.track_name, "Midnight City");
+        assert!(best.synced_lyrics.unwrap().contains("Waiting in a car"));
     }
 }
