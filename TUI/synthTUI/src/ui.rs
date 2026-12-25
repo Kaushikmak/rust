@@ -332,7 +332,12 @@ fn render_search(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
 }
 
 fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
-    let block = panel_block("Synced Lyrics", focused);
+    let title = match &app.lyrics {
+        LyricsState::Synced(_) => "Synced Lyrics",
+        LyricsState::Plain(_) => "Lyrics (unsynced · j/k scroll)",
+        _ => "Lyrics",
+    };
+    let block = panel_block(title, focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
@@ -364,10 +369,42 @@ fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
             frame.render_widget(p, inner);
         }
         LyricsState::Plain(lines) => {
-            let mut rendered: Vec<Line> = Vec::with_capacity(lines.len() * 2);
-            for l in lines.iter().skip(app.lyrics_scroll) {
-                rendered.push(Line::from(Span::styled(l, Style::default().fg(TEXT))));
-                rendered.push(Line::from(""));
+            let height = inner.height as usize;
+            let width = inner.width.max(1) as usize;
+            let spacer = if height >= 14 { 1usize } else { 0usize };
+            // Estimate position gently when user hasn't manually scrolled, so plain lyrics
+            // progress along with playback instead of sitting frozen on line 0.
+            let focus = if app.lyrics_scroll > 0 {
+                app.lyrics_scroll.min(lines.len().saturating_sub(1))
+            } else if app.duration_ms > 0 && !lines.is_empty() {
+                let frac = (pos_ms as f64 / app.duration_ms as f64).clamp(0.0, 0.999);
+                (frac * lines.len() as f64).floor() as usize
+            } else {
+                0
+            };
+            let visible = (height / (1 + spacer)).max(1);
+            let start = focus.saturating_sub(visible / 2);
+
+            let mut rendered: Vec<Line> = Vec::with_capacity(height);
+            let mut used = 0usize;
+            for (i, l) in lines.iter().enumerate().skip(start) {
+                let cost = (if i > start { spacer } else { 0 })
+                    + l.chars().count().max(1).div_ceil(width);
+                if used + cost > height && !rendered.is_empty() {
+                    break;
+                }
+                if i > start && spacer == 1 {
+                    rendered.push(Line::from(""));
+                }
+                let style = if i == focus {
+                    Style::default().fg(TEXT).add_modifier(Modifier::BOLD)
+                } else if i < focus {
+                    Style::default().fg(MUTED)
+                } else {
+                    Style::default().fg(TEXT)
+                };
+                rendered.push(Line::from(Span::styled(l, style)));
+                used += cost;
             }
             frame.render_widget(
                 Paragraph::new(rendered)

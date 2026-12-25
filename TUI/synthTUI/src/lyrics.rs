@@ -170,7 +170,32 @@ fn score_candidate(cand: &LrcLibResponse, track: &Track) -> i32 {
         score -= 350;
     }
 
+    // Prefer lyrics matching the track title's script (avoids unreadable RTL/combining glyphs
+    // when a Romanized upload exists for the same song).
+    let lyrics_text = cand
+        .synced_lyrics
+        .as_deref()
+        .or(cand.plain_lyrics.as_deref())
+        .unwrap_or("");
+    if is_mostly_latin(&track.title) && !lyrics_text.is_empty() && is_mostly_latin(lyrics_text) {
+        score += 35;
+    }
+
     score
+}
+
+fn is_mostly_latin(s: &str) -> bool {
+    let mut alpha = 0usize;
+    let mut latin = 0usize;
+    for c in s.chars() {
+        if c.is_alphabetic() {
+            alpha += 1;
+            if c.is_ascii_alphabetic() {
+                latin += 1;
+            }
+        }
+    }
+    alpha == 0 || latin * 2 >= alpha
 }
 
 fn pick_best_candidate(candidates: Vec<LrcLibResponse>, track: &Track) -> Option<LrcLibResponse> {
@@ -222,6 +247,33 @@ pub async fn fetch_lyrics(track: &Track) -> Result<LyricsState> {
                 ("track_name", q_title.as_str()),
                 ("artist_name", primary_artist),
             ])
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(items) = resp.json::<Vec<LrcLibResponse>>().await {
+                    candidates.extend(items);
+                }
+            }
+        }
+    }
+
+    // Fallback: if no synced lyrics matched (e.g. composer vs singer mismatch), try title + artist via ?q=
+    let has_any_synced = candidates.iter().any(|c| {
+        c.synced_lyrics
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+    });
+    if !has_any_synced {
+        let base_title = clean_title(&track.title);
+        let q = if base_title.is_empty() {
+            track.title.clone()
+        } else {
+            base_title
+        };
+        if let Ok(resp) = client
+            .get("https://lrclib.net/api/search")
+            .query(&[("q", q.as_str())])
             .send()
             .await
         {
@@ -439,5 +491,38 @@ mod tests {
         };
         let best = pick_best_candidate(vec![stub, full], &track).unwrap();
         assert_eq!(best.synced_lyrics.unwrap().lines().count(), 30);
+    }
+
+    #[test]
+    fn prefers_latin_script_lyrics_for_latin_title() {
+        let track = Track {
+            id: "zt".to_string(),
+            uri: "spotify:track:zt".to_string(),
+            title: "Zaroori Tha".to_string(),
+            artist: "Rahat Fateh Ali Khan".to_string(),
+            album: "Back 2 Love".to_string(),
+            duration_ms: 342_000,
+            cover_url: None,
+        };
+        let non_latin = LrcLibResponse {
+            instrumental: false,
+            track_name: "Zaroori Tha".to_string(),
+            artist_name: "Rahat Fateh Ali Khan".to_string(),
+            album_name: "Back 2 Love".to_string(),
+            duration: Some(342.0),
+            synced_lyrics: Some((0..15).map(|i| format!("[00:{i:02}.00] لفظ کتنے ہی")).collect::<Vec<_>>().join("\n")),
+            plain_lyrics: None,
+        };
+        let roman = LrcLibResponse {
+            instrumental: false,
+            track_name: "Zaroori Tha".to_string(),
+            artist_name: "Rahat Fateh Ali Khan".to_string(),
+            album_name: "Back 2 Love".to_string(),
+            duration: Some(342.0),
+            synced_lyrics: Some((0..15).map(|i| format!("[00:{i:02}.00] Lafz kitne hi")).collect::<Vec<_>>().join("\n")),
+            plain_lyrics: None,
+        };
+        let best = pick_best_candidate(vec![non_latin, roman], &track).unwrap();
+        assert!(best.synced_lyrics.unwrap().contains("Lafz kitne hi"));
     }
 }
