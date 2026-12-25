@@ -2,7 +2,7 @@ use crate::{
     audio::{AudioDevice, list_audio_devices},
     config::Config,
     lyrics::{LyricsState, fetch_lyrics},
-    palette::{Palette, VisualizerTheme},
+    palette::{AURORA_PALETTE, Palette, VisualizerTheme, fetch_cover_palette},
     player::{PlaybackQueue, PlayerEngine, PlayerEvent, RepeatMode},
     spotify::{
         ConnectDevice, PlaybackSnapshot, PlaylistSummary, RepeatState, SearchResults,
@@ -44,6 +44,7 @@ pub enum AppMessage {
     TracksLoaded { title: String, tracks: Vec<Track> },
     SearchLoaded(SearchResults),
     LyricsLoaded { track_id: String, state: LyricsState },
+    PaletteLoaded { url: String, palette: Palette },
     ConnectStateSynced(Option<PlaybackSnapshot>),
     ConnectDevicesLoaded(Vec<ConnectDevice>),
     Status(String),
@@ -95,8 +96,11 @@ pub struct App {
     // Live PipeWire FFT spectrum capture
     pub spectrum: AudioSpectrum,
 
-    // Visualizer theme (Aurora / Cyberpunk)
+    // Visualizer theme (Cover Art / Aurora / Cyberpunk)
     pub visualizer_theme: VisualizerTheme,
+    pub cover_palette: Option<Palette>,
+    pub palette_url: Option<String>,
+    pub palette_cache: HashMap<String, Palette>,
     pub current_palette: Palette,
     pub prev_palette: Palette,
     pub palette_transition_at: Option<Instant>,
@@ -139,8 +143,10 @@ impl App {
             .visualizer_theme
             .as_deref()
             .map(VisualizerTheme::from_id)
-            .unwrap_or(VisualizerTheme::Aurora);
-        let initial_palette = visualizer_theme.palette();
+            .unwrap_or(VisualizerTheme::CoverArt);
+        let initial_palette = visualizer_theme
+            .fixed_palette()
+            .unwrap_or(AURORA_PALETTE);
         let spectrum = AudioSpectrum::start(active_device_id.clone());
         let volume = config.volume;
         let soloist_device_name = config.soloist_device_name.clone();
@@ -177,6 +183,9 @@ impl App {
             lyrics_scroll: 0,
             spectrum,
             visualizer_theme,
+            cover_palette: None,
+            palette_url: None,
+            palette_cache: HashMap::new(),
             current_palette: initial_palette,
             prev_palette: initial_palette,
             palette_transition_at: None,
@@ -300,6 +309,15 @@ impl App {
                 if self.displayed_track().is_some_and(|t| t.id == track_id) {
                     self.lyrics = state;
                     self.lyrics_scroll = 0;
+                }
+            }
+            AppMessage::PaletteLoaded { url, palette } => {
+                self.palette_cache.insert(url.clone(), palette);
+                if self.palette_url.as_deref() == Some(url.as_str()) {
+                    self.cover_palette = Some(palette);
+                    if self.visualizer_theme == VisualizerTheme::CoverArt {
+                        self.set_palette(palette);
+                    }
                 }
             }
             AppMessage::ConnectStateSynced(snap) => self.apply_connect_snapshot(snap),
@@ -463,6 +481,7 @@ impl App {
             self.duration_ms = track.duration_ms as u64;
             if track_changed {
                 self.ensure_lyrics_for(&track);
+                self.ensure_palette_for(&track);
                 self.remote_track = Some(track);
             }
         }
@@ -481,6 +500,7 @@ impl App {
             self.is_playing = true;
             self.remote_track = Some(track.clone());
             self.ensure_lyrics_for(track);
+            self.ensure_palette_for(track);
             self.set_status(format!("Playing: {title} — {artist}"));
             tokio::spawn(async move {
                 if let Err(e) = spotify.play_uri(&uri, 0).await {
@@ -501,6 +521,7 @@ impl App {
                 self.is_playing = true;
                 self.set_status(format!("Playing: {} — {}", track.title, track.artist));
                 self.ensure_lyrics_for(track);
+                self.ensure_palette_for(track);
             }
             Err(e) => {
                 self.is_loading_track = false;
@@ -560,8 +581,53 @@ impl App {
         };
         self.config.visualizer_theme = Some(self.visualizer_theme.id().to_string());
         let _ = self.config.save();
-        self.set_palette(self.visualizer_theme.palette());
+        match self.visualizer_theme.fixed_palette() {
+            Some(p) => self.set_palette(p),
+            None => {
+                if let Some(track) = self.displayed_track().cloned() {
+                    self.palette_url = None;
+                    self.ensure_palette_for(&track);
+                } else {
+                    self.set_palette(AURORA_PALETTE);
+                }
+            }
+        }
         self.set_status(format!("Visualizer theme: {}", self.visualizer_theme.label()));
+    }
+
+    fn ensure_palette_for(&mut self, track: &Track) {
+        let Some(url) = track.cover_url.clone() else {
+            self.cover_palette = None;
+            if self.palette_url.take().is_some()
+                && self.visualizer_theme == VisualizerTheme::CoverArt
+            {
+                self.set_palette(AURORA_PALETTE);
+            }
+            return;
+        };
+        if self.palette_url.as_deref() == Some(url.as_str()) {
+            if let Some(cached) = self.palette_cache.get(&url).copied() {
+                self.cover_palette = Some(cached);
+                if self.visualizer_theme == VisualizerTheme::CoverArt {
+                    self.set_palette(cached);
+                }
+            }
+            return;
+        }
+        self.palette_url = Some(url.clone());
+        if let Some(cached) = self.palette_cache.get(&url).copied() {
+            self.cover_palette = Some(cached);
+            if self.visualizer_theme == VisualizerTheme::CoverArt {
+                self.set_palette(cached);
+            }
+            return;
+        }
+        let tx = self.msg_tx.clone();
+        tokio::spawn(async move {
+            if let Ok(palette) = fetch_cover_palette(&url).await {
+                let _ = tx.send(AppMessage::PaletteLoaded { url, palette });
+            }
+        });
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
@@ -965,7 +1031,10 @@ impl App {
                         let tx = self.msg_tx.clone();
                         self.set_status(format!("Loading album \"{}\"...", album.name));
                         tokio::spawn(async move {
-                            match spotify.album_tracks(&album.id, &album.name).await {
+                            match spotify
+                                .album_tracks(&album.id, &album.name, album.cover_url.as_deref())
+                                .await
+                            {
                                 Ok(tracks) => {
                                     let _ = tx.send(AppMessage::TracksLoaded {
                                         title: format!("Album: {}", album.name),
