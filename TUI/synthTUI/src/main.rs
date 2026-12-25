@@ -302,7 +302,7 @@ async fn run_loop(
                     if let Ok(mut snap) = spotify.playback_state().await {
                         if let Some(s) = snap.as_mut() {
                             if s.is_playing {
-                                let half_rtt = (started.elapsed().as_millis() as u64 / 2).min(1_000);
+                                let half_rtt = (started.elapsed().as_millis() as u64 / 2).min(600);
                                 s.progress_ms = s.progress_ms.saturating_add(half_rtt);
                             }
                         }

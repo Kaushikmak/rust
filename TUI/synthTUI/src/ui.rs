@@ -332,19 +332,11 @@ fn render_search(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
 }
 
 fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
-    let title = if app.lyrics_offset_ms == 0 {
-        "Synced Lyrics (LRCLIB · {/} offset)".to_string()
-    } else {
-        format!(
-            "Synced Lyrics (LRCLIB · {:+}ms · {{/}})",
-            app.lyrics_offset_ms
-        )
-    };
-    let block = panel_block(&title, focused);
+    let block = panel_block("Synced Lyrics", focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let pos_ms = (app.live_position_ms() as i64 + app.lyrics_offset_ms).max(0) as u64;
+    let pos_ms = app.live_position_ms();
     match &app.lyrics {
         LyricsState::Idle => {
             let p = Paragraph::new("Start playing a track to load synced lyrics.")
@@ -944,7 +936,7 @@ fn smooth_heights(raw: &[f32]) -> Vec<f32> {
 
 fn render_help_modal(frame: &mut Frame, area: Rect) {
     let w = 62.min(area.width.saturating_sub(4));
-    let h = 19.min(area.height.saturating_sub(5).max(1));
+    let h = 18.min(area.height.saturating_sub(6).max(1));
     if w == 0 || h == 0 {
         return;
     }
@@ -967,7 +959,6 @@ fn render_help_modal(frame: &mut Frame, area: Rect) {
         Line::from("  Space              Play / Pause"),
         Line::from("  n / p              Next / Previous track"),
         Line::from("  [ / ]              Seek -5s / +5s"),
-        Line::from("  { / }              Lyrics sync offset -250ms / +250ms"),
         Line::from("  Ctrl+← / Ctrl+→    Prev / Next visualizer theme"),
         Line::from("  - / +              Volume -5% / +5%"),
         Line::from("  s / r              Toggle Shuffle / Cycle Repeat"),

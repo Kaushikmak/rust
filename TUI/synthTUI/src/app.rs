@@ -92,7 +92,6 @@ pub struct App {
     pub lyrics: LyricsState,
     pub lyrics_cache: HashMap<String, LyricsState>,
     pub lyrics_scroll: usize,
-    pub lyrics_offset_ms: i64,
 
     // Live PipeWire FFT spectrum capture
     pub spectrum: AudioSpectrum,
@@ -182,7 +181,6 @@ impl App {
             lyrics: LyricsState::Idle,
             lyrics_cache: HashMap::new(),
             lyrics_scroll: 0,
-            lyrics_offset_ms: 0,
             spectrum,
             visualizer_theme,
             cover_palette: None,
@@ -384,9 +382,12 @@ impl App {
                 self.position_updated_at = None;
             }
             PlayerEvent::PositionChanged { position_ms } => {
-                self.position_ms = position_ms;
                 if self.is_playing {
+                    let local_est = self.live_position_ms();
+                    self.position_ms = smooth_clock_sync(local_est, position_ms);
                     self.position_updated_at = Some(Instant::now());
+                } else {
+                    self.position_ms = position_ms;
                 }
             }
             PlayerEvent::EndOfTrack => {
@@ -450,9 +451,21 @@ impl App {
             return;
         }
 
+        let was_playing = self.is_playing;
+        let local_est = self.live_position_ms();
+        let track_changed = snap.track.as_ref().is_some_and(|track| {
+            self.remote_track
+                .as_ref()
+                .is_none_or(|prev| prev.id != track.id)
+        });
+
         self.is_loading_track = false;
         self.is_playing = snap.is_playing;
-        self.position_ms = snap.progress_ms;
+        if track_changed || !snap.is_playing || !was_playing {
+            self.position_ms = snap.progress_ms;
+        } else {
+            self.position_ms = smooth_clock_sync(local_est, snap.progress_ms);
+        }
         self.position_updated_at = snap.is_playing.then(Instant::now);
         if let Some(v) = snap.volume_percent {
             self.volume = v;
@@ -465,13 +478,8 @@ impl App {
         };
 
         if let Some(track) = snap.track {
-            let changed = self
-                .remote_track
-                .as_ref()
-                .is_none_or(|prev| prev.id != track.id);
             self.duration_ms = track.duration_ms as u64;
-            if changed {
-                self.lyrics_offset_ms = 0;
+            if track_changed {
                 self.ensure_lyrics_for(&track);
                 self.ensure_palette_for(&track);
                 self.remote_track = Some(track);
@@ -491,7 +499,6 @@ impl App {
             self.position_updated_at = Some(Instant::now());
             self.is_playing = true;
             self.remote_track = Some(track.clone());
-            self.lyrics_offset_ms = 0;
             self.ensure_lyrics_for(track);
             self.ensure_palette_for(track);
             self.set_status(format!("Playing: {title} — {artist}"));
@@ -504,7 +511,6 @@ impl App {
         }
 
         self.remote_track = None;
-        self.lyrics_offset_ms = 0;
         self.duration_ms = track.duration_ms as u64;
         self.position_ms = 0;
         self.position_updated_at = Some(Instant::now());
@@ -758,14 +764,6 @@ impl App {
             }
             KeyCode::Char('+') | KeyCode::Char('=') => self.adjust_volume(5),
             KeyCode::Char('-') => self.adjust_volume(-5),
-            KeyCode::Char('}') => {
-                self.lyrics_offset_ms = (self.lyrics_offset_ms + 250).clamp(-10_000, 10_000);
-                self.set_status(format!("Lyrics offset: {:+}ms", self.lyrics_offset_ms));
-            }
-            KeyCode::Char('{') => {
-                self.lyrics_offset_ms = (self.lyrics_offset_ms - 250).clamp(-10_000, 10_000);
-                self.set_status(format!("Lyrics offset: {:+}ms", self.lyrics_offset_ms));
-            }
             KeyCode::Char(']') => self.seek_relative(5_000),
             KeyCode::Char('[') => self.seek_relative(-5_000),
             KeyCode::Char('L') => self.like_current_or_selected(),
@@ -1158,4 +1156,30 @@ pub fn format_ms(ms: u64) -> String {
     let mins = total_secs / 60;
     let secs = total_secs % 60;
     format!("{mins:02}:{secs:02}")
+}
+
+/// Dampens network RTT jitter so synced lyrics never bounce backward/forward
+/// during normal polling, while snapping immediately on seeks or large drift.
+fn smooth_clock_sync(local_est_ms: u64, remote_ms: u64) -> u64 {
+    let diff = remote_ms as i64 - local_est_ms as i64;
+    if diff.abs() > 350 {
+        remote_ms
+    } else {
+        (local_est_ms as i64 + diff / 4).max(0) as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smooth_clock_sync_dampens_jitter_and_snaps_on_seek() {
+        // Small network jitter gets eased gently (no hard backward jump).
+        assert_eq!(smooth_clock_sync(10_000, 9_800), 9_950);
+        assert_eq!(smooth_clock_sync(10_000, 10_200), 10_050);
+        // Real seek / large drift snaps immediately.
+        assert_eq!(smooth_clock_sync(10_000, 15_000), 15_000);
+        assert_eq!(smooth_clock_sync(10_000, 4_000), 4_000);
+    }
 }

@@ -76,21 +76,6 @@ fn clean_title(title: &str) -> String {
     s.to_string()
 }
 
-fn has_good_synced_match(cand: &LrcLibResponse, track: &Track) -> bool {
-    let has_synced = cand
-        .synced_lyrics
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-    if !has_synced {
-        return false;
-    }
-    let spotify_secs = track.duration_ms as f64 / 1000.0;
-    let duration_ok = cand
-        .duration
-        .is_some_and(|d| (d - spotify_secs).abs() <= 2.5);
-    duration_ok && !has_version_mismatch(&cand.track_name, &track.title)
-}
-
 fn has_version_mismatch(cand_title: &str, spotify_title: &str) -> bool {
     let c = normalize_text(cand_title);
     let s = normalize_text(spotify_title);
@@ -122,19 +107,25 @@ fn score_candidate(cand: &LrcLibResponse, track: &Track) -> i32 {
 
     if let Some(d) = cand.duration {
         let diff = (d - track.duration_ms as f64 / 1000.0).abs();
-        score += if diff <= 0.5 {
-            300
-        } else if diff <= 1.5 {
+        score += if diff <= 0.15 {
+            500
+        } else if diff <= 0.5 {
+            360
+        } else if diff <= 1.0 {
             220
-        } else if diff <= 3.0 {
+        } else if diff <= 2.5 {
             100
         } else if diff <= 5.0 {
             0
         } else if diff <= 12.0 {
-            -180
+            -220
         } else {
-            -450
+            -500
         };
+        // Exact sub-second durations (e.g. 306.216 vs 306.0) usually match Spotify masters tighter.
+        if (d - d.round()).abs() > 0.01 {
+            score += 40;
+        }
     }
 
     let target_title = normalize_text(&track.title);
@@ -196,15 +187,12 @@ pub async fn fetch_lyrics(track: &Track) -> Result<LyricsState> {
     if let Ok(resp) = get_resp {
         if resp.status().is_success() {
             if let Ok(data) = resp.json::<LrcLibResponse>().await {
-                if has_good_synced_match(&data, track) {
-                    return Ok(into_state(data, &track.title));
-                }
                 candidates.push(data);
             }
         }
     }
 
-    // Search with full title first, then cleaned base title (strips "(From ...)" / " - Remastered").
+    // Always also search so we pick the tightest sub-second master match (not just /get's rounded hit).
     let mut titles_to_try = vec![track.title.clone()];
     let cleaned = clean_title(&track.title);
     if !cleaned.is_empty() && cleaned != track.title.trim() {
@@ -223,11 +211,7 @@ pub async fn fetch_lyrics(track: &Track) -> Result<LyricsState> {
         {
             if resp.status().is_success() {
                 if let Ok(items) = resp.json::<Vec<LrcLibResponse>>().await {
-                    let found_good = items.iter().any(|c| has_good_synced_match(c, track));
                     candidates.extend(items);
-                    if found_good {
-                        break;
-                    }
                 }
             }
         }
@@ -369,5 +353,38 @@ mod tests {
         let best = pick_best_candidate(vec![wrong_live, right_studio], &track).unwrap();
         assert_eq!(best.track_name, "Midnight City");
         assert!(best.synced_lyrics.unwrap().contains("Waiting in a car"));
+    }
+
+    #[test]
+    fn prefers_exact_subsecond_duration_master_over_rounded_hit() {
+        let track = Track {
+            id: "jts".to_string(),
+            uri: "spotify:track:jts".to_string(),
+            title: "Jo Tere Sang".to_string(),
+            artist: "Jeet Gannguli".to_string(),
+            album: "Blood Money".to_string(),
+            duration_ms: 306_173,
+            cover_url: None,
+        };
+        let rounded = LrcLibResponse {
+            instrumental: false,
+            track_name: "Jo Tere Sang".to_string(),
+            artist_name: "Jeet Gannguli".to_string(),
+            album_name: "Blood Money".to_string(),
+            duration: Some(306.0),
+            synced_lyrics: Some("[00:14.16] Rounded".to_string()),
+            plain_lyrics: None,
+        };
+        let exact = LrcLibResponse {
+            instrumental: false,
+            track_name: "Jo Tere Sang".to_string(),
+            artist_name: "Jeet Gannguli".to_string(),
+            album_name: "Blood Money".to_string(),
+            duration: Some(306.216),
+            synced_lyrics: Some("[00:14.85] Exact".to_string()),
+            plain_lyrics: None,
+        };
+        let best = pick_best_candidate(vec![rounded, exact], &track).unwrap();
+        assert!(best.synced_lyrics.unwrap().contains("Exact"));
     }
 }
