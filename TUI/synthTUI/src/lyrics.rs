@@ -86,19 +86,35 @@ fn has_version_mismatch(cand_title: &str, spotify_title: &str) -> bool {
 
 fn score_candidate(cand: &LrcLibResponse, track: &Track) -> i32 {
     let mut score = 0i32;
-    let has_synced = cand
+    let synced_lines = cand
         .synced_lyrics
         .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
-    let has_plain = cand
+        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0);
+    let plain_lines = cand
         .plain_lyrics
         .as_deref()
-        .is_some_and(|s| !s.trim().is_empty());
+        .map(|s| s.lines().filter(|l| !l.trim().is_empty()).count())
+        .unwrap_or(0);
+    let has_synced = synced_lines > 0;
+    let has_plain = plain_lines > 0;
 
     if has_synced {
         score += 1000;
+        // Penalize stub/truncated synced uploads vs full lyrics for normal-length songs.
+        if track.duration_ms > 60_000 && synced_lines < 10 {
+            score -= 600;
+        }
+        if plain_lines >= 12 && synced_lines * 2 < plain_lines {
+            score -= 450;
+        }
+        score += (synced_lines.min(40) * 3) as i32;
     } else if has_plain {
         score += 200;
+        if track.duration_ms > 60_000 && plain_lines < 8 {
+            score -= 200;
+        }
+        score += (plain_lines.min(40) * 2) as i32;
     } else if cand.instrumental {
         score += 100;
     } else {
@@ -386,5 +402,42 @@ mod tests {
         };
         let best = pick_best_candidate(vec![rounded, exact], &track).unwrap();
         assert!(best.synced_lyrics.unwrap().contains("Exact"));
+    }
+
+    #[test]
+    fn prefers_full_synced_lyrics_over_truncated_stub() {
+        let track = Track {
+            id: "full".to_string(),
+            uri: "spotify:track:full".to_string(),
+            title: "Blinding Lights".to_string(),
+            artist: "The Weeknd".to_string(),
+            album: "After Hours".to_string(),
+            duration_ms: 200_040,
+            cover_url: None,
+        };
+        let stub = LrcLibResponse {
+            instrumental: false,
+            track_name: "Blinding Lights".to_string(),
+            artist_name: "The Weeknd".to_string(),
+            album_name: "After Hours".to_string(),
+            duration: Some(200.04),
+            synced_lyrics: Some("[00:13.0] Line 1\n[00:16.0] Line 2\n[00:20.0] Line 3".to_string()),
+            plain_lyrics: None,
+        };
+        let full_text = (0..30)
+            .map(|i| format!("[00:{:02}.00] Full lyric line {}", (i * 2) % 60, i + 1))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let full = LrcLibResponse {
+            instrumental: false,
+            track_name: "Blinding Lights".to_string(),
+            artist_name: "The Weeknd".to_string(),
+            album_name: "After Hours".to_string(),
+            duration: Some(200.0),
+            synced_lyrics: Some(full_text),
+            plain_lyrics: None,
+        };
+        let best = pick_best_candidate(vec![stub, full], &track).unwrap();
+        assert_eq!(best.synced_lyrics.unwrap().lines().count(), 30);
     }
 }

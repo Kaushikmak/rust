@@ -379,18 +379,80 @@ fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
         LyricsState::Synced(lines) => {
             let active = active_lyric_index(lines, pos_ms);
             let height = inner.height as usize;
+            let width = inner.width.max(1) as usize;
             let focus_line = active.unwrap_or(app.lyrics_scroll);
-            let step = if height >= 10 { 2 } else { 1 };
-            let visible = (height / step).max(1);
-            let start = focus_line.saturating_sub(visible / 2);
+            let spacer = if height >= 14 { 1usize } else { 0usize };
+
+            // Expand outward from `focus_line` counting wrapped row heights so the full
+            // pane fills cleanly without cutting off upcoming/bottom lines.
+            let row_cost = |i: usize| -> usize {
+                let raw = if lines[i].text.is_empty() {
+                    "···".len()
+                } else {
+                    lines[i].text.chars().count()
+                };
+                let extra = if active == Some(i) { 10 } else { 0 };
+                (raw + extra).div_ceil(width).max(1)
+            };
+
+            let mut start = focus_line.min(lines.len().saturating_sub(1));
+            let mut end = start + 1;
+            let mut used = row_cost(start);
+            let mut grow_down = true;
+            loop {
+                let mut grew = false;
+                if grow_down && end < lines.len() {
+                    let cost = spacer + row_cost(end);
+                    if used + cost <= height {
+                        used += cost;
+                        end += 1;
+                        grew = true;
+                    }
+                } else if !grow_down && start > 0 {
+                    let cost = spacer + row_cost(start - 1);
+                    if used + cost <= height {
+                        start -= 1;
+                        used += cost;
+                        grew = true;
+                    }
+                }
+                grow_down = !grow_down;
+                if !grew {
+                    // Try the opposite side once before stopping.
+                    let opp_grew = if grow_down && end < lines.len() {
+                        let cost = spacer + row_cost(end);
+                        if used + cost <= height {
+                            used += cost;
+                            end += 1;
+                            true
+                        } else {
+                            false
+                        }
+                    } else if !grow_down && start > 0 {
+                        let cost = spacer + row_cost(start - 1);
+                        if used + cost <= height {
+                            start -= 1;
+                            used += cost;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    };
+                    if !opp_grew {
+                        break;
+                    }
+                }
+            }
 
             let mut rendered: Vec<Line> = Vec::with_capacity(height);
-            for (i, l) in lines.iter().enumerate().skip(start).take(visible) {
+            for (i, l) in lines.iter().enumerate().take(end).skip(start) {
+                if i > start && spacer == 1 {
+                    rendered.push(Line::from(""));
+                }
                 let text = if l.text.is_empty() { "···" } else { &l.text };
                 if active == Some(i) {
-                    if step == 2 && !rendered.is_empty() {
-                        rendered.push(Line::from(""));
-                    }
                     rendered.push(Line::from(Span::styled(
                         format!("  ▸  {}  ◂  ", text.to_uppercase()),
                         Style::default()
@@ -398,9 +460,6 @@ fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
                             .bg(SURFACE)
                             .add_modifier(Modifier::BOLD),
                     )));
-                    if step == 2 {
-                        rendered.push(Line::from(""));
-                    }
                 } else {
                     let style = if active.is_some_and(|a| i < a) {
                         Style::default().fg(MUTED)
@@ -408,9 +467,6 @@ fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
                         Style::default().fg(TEXT)
                     };
                     rendered.push(Line::from(Span::styled(text, style)));
-                    if step == 2 {
-                        rendered.push(Line::from(""));
-                    }
                 }
             }
 
