@@ -581,14 +581,19 @@ impl App {
         };
         self.config.visualizer_theme = Some(self.visualizer_theme.id().to_string());
         let _ = self.config.save();
-        match self.visualizer_theme.fixed_palette() {
-            Some(p) => self.set_palette(p),
-            None => {
+        match self.visualizer_theme {
+            VisualizerTheme::Off => {}
+            VisualizerTheme::CoverArt => {
                 if let Some(track) = self.displayed_track().cloned() {
                     self.palette_url = None;
                     self.ensure_palette_for(&track);
                 } else {
                     self.set_palette(AURORA_PALETTE);
+                }
+            }
+            theme => {
+                if let Some(p) = theme.fixed_palette() {
+                    self.set_palette(p);
                 }
             }
         }

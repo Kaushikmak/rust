@@ -27,13 +27,15 @@ pub enum VisualizerTheme {
     CoverArt,
     Aurora,
     Cyberpunk,
+    Off,
 }
 
 impl VisualizerTheme {
-    pub const ALL: [VisualizerTheme; 3] = [
+    pub const ALL: [VisualizerTheme; 4] = [
         VisualizerTheme::CoverArt,
         VisualizerTheme::Aurora,
         VisualizerTheme::Cyberpunk,
+        VisualizerTheme::Off,
     ];
 
     pub fn id(self) -> &'static str {
@@ -41,6 +43,7 @@ impl VisualizerTheme {
             VisualizerTheme::CoverArt => "cover",
             VisualizerTheme::Aurora => "aurora",
             VisualizerTheme::Cyberpunk => "cyberpunk",
+            VisualizerTheme::Off => "off",
         }
     }
 
@@ -49,6 +52,7 @@ impl VisualizerTheme {
             VisualizerTheme::CoverArt => "Cover Art",
             VisualizerTheme::Aurora => "Aurora",
             VisualizerTheme::Cyberpunk => "Cyberpunk",
+            VisualizerTheme::Off => "Off",
         }
     }
 
@@ -57,13 +61,14 @@ impl VisualizerTheme {
             "cover" => VisualizerTheme::CoverArt,
             "cyberpunk" => VisualizerTheme::Cyberpunk,
             "aurora" => VisualizerTheme::Aurora,
+            "off" => VisualizerTheme::Off,
             _ => VisualizerTheme::CoverArt,
         }
     }
 
     pub fn fixed_palette(self) -> Option<Palette> {
         match self {
-            VisualizerTheme::CoverArt => None,
+            VisualizerTheme::CoverArt | VisualizerTheme::Off => None,
             VisualizerTheme::Aurora => Some(AURORA_PALETTE),
             VisualizerTheme::Cyberpunk => Some(CYBERPUNK_PALETTE),
         }
@@ -277,13 +282,15 @@ mod tests {
     }
 
     #[test]
-    fn visualizer_themes_cycle_cover_aurora_cyberpunk() {
+    fn visualizer_themes_cycle_cover_aurora_cyberpunk_off() {
         assert_eq!(VisualizerTheme::CoverArt.next(), VisualizerTheme::Aurora);
         assert_eq!(VisualizerTheme::Aurora.next(), VisualizerTheme::Cyberpunk);
-        assert_eq!(VisualizerTheme::Cyberpunk.next(), VisualizerTheme::CoverArt);
-        assert_eq!(VisualizerTheme::CoverArt.prev(), VisualizerTheme::Cyberpunk);
+        assert_eq!(VisualizerTheme::Cyberpunk.next(), VisualizerTheme::Off);
+        assert_eq!(VisualizerTheme::Off.next(), VisualizerTheme::CoverArt);
+        assert_eq!(VisualizerTheme::CoverArt.prev(), VisualizerTheme::Off);
         assert_eq!(VisualizerTheme::from_id("cover"), VisualizerTheme::CoverArt);
         assert_eq!(VisualizerTheme::from_id("aurora"), VisualizerTheme::Aurora);
         assert_eq!(VisualizerTheme::from_id("cyberpunk"), VisualizerTheme::Cyberpunk);
+        assert_eq!(VisualizerTheme::from_id("off"), VisualizerTheme::Off);
     }
 }

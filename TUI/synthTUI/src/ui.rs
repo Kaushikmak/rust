@@ -689,7 +689,7 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
 }
 
 fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_top: u16) {
-    if area.width == 0 || area.height == 0 {
+    if area.width == 0 || area.height == 0 || app.visualizer_theme == crate::palette::VisualizerTheme::Off {
         return;
     }
     // Local playback uses strictly real PipeWire FFT audio (flat when silent).
