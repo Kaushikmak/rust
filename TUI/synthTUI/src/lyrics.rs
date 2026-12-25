@@ -330,7 +330,6 @@ mod tests {
             artist: "M83".to_string(),
             album: "Hurry Up, We're Dreaming".to_string(),
             duration_ms: 243_000,
-            cover_url: None,
         };
         let wrong_live = LrcLibResponse {
             instrumental: false,
@@ -364,7 +363,6 @@ mod tests {
             artist: "Jeet Gannguli".to_string(),
             album: "Blood Money".to_string(),
             duration_ms: 306_173,
-            cover_url: None,
         };
         let rounded = LrcLibResponse {
             instrumental: false,

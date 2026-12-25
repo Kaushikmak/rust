@@ -998,8 +998,8 @@ mod tests {
             }
         }
         assert_eq!(
-            sample_crayon(0.0, &crate::palette::DEFAULT_CRAYON_PALETTE),
-            sample_crayon(1.0, &crate::palette::DEFAULT_CRAYON_PALETTE)
+            sample_crayon(0.0, &crate::palette::AURORA_PALETTE),
+            sample_crayon(1.0, &crate::palette::AURORA_PALETTE)
         );
     }
 
