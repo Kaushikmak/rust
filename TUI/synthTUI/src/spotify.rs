@@ -183,7 +183,7 @@ impl SpotifyClient {
         let mut next = Some(format!("{API_BASE}/me/playlists?limit=50"));
         let mut pages = 0;
         while let Some(url) = next.take() {
-            if pages >= 5 {
+            if pages >= 100 {
                 break;
             }
             pages += 1;
@@ -211,7 +211,7 @@ impl SpotifyClient {
         let mut next = Some(format!("{API_BASE}/me/tracks?limit=50"));
         let mut pages = 0;
         while let Some(url) = next.take() {
-            if pages >= 4 {
+            if pages >= 100 {
                 break;
             }
             pages += 1;
@@ -238,7 +238,7 @@ impl SpotifyClient {
         let mut next = json["next"].as_str().map(ToOwned::to_owned);
         let mut pages = 1;
         while let Some(url) = next.take() {
-            if pages >= 4 {
+            if pages >= 100 {
                 break;
             }
             pages += 1;
@@ -255,21 +255,29 @@ impl SpotifyClient {
         album_name: &str,
         cover_url: Option<&str>,
     ) -> Result<Vec<Track>> {
-        let url = format!("{API_BASE}/albums/{album_id}/tracks?limit=50");
-        let json = self.request_json(Method::GET, &url).await?;
         let mut out = Vec::new();
-        if let Some(items) = json["items"].as_array() {
-            for item in items {
-                if let Some(mut track) = parse_track_obj(item) {
-                    if track.album.is_empty() {
-                        track.album = album_name.to_string();
+        let mut next = Some(format!("{API_BASE}/albums/{album_id}/tracks?limit=50"));
+        let mut pages = 0;
+        while let Some(url) = next.take() {
+            if pages >= 100 {
+                break;
+            }
+            pages += 1;
+            let json = self.request_json(Method::GET, &url).await?;
+            if let Some(items) = json["items"].as_array() {
+                for item in items {
+                    if let Some(mut track) = parse_track_obj(item) {
+                        if track.album.is_empty() {
+                            track.album = album_name.to_string();
+                        }
+                        if track.cover_url.is_none() {
+                            track.cover_url = cover_url.map(ToOwned::to_owned);
+                        }
+                        out.push(track);
                     }
-                    if track.cover_url.is_none() {
-                        track.cover_url = cover_url.map(ToOwned::to_owned);
-                    }
-                    out.push(track);
                 }
             }
+            next = json["next"].as_str().map(ToOwned::to_owned);
         }
         Ok(out)
     }
