@@ -7,6 +7,7 @@ mod palette;
 mod player;
 mod spotify;
 mod ui;
+mod visualizer;
 
 use anyhow::{Context, Result};
 use app::{App, AppMessage};
@@ -125,7 +126,8 @@ async fn main() -> Result<()> {
 
     let result = run_loop(&mut terminal, &mut app, &mut player_events, &mut msg_rx).await;
 
-    // Ensure Soloist stops cleanly and restore terminal state.
+    // Ensure Soloist and spectrum monitor stop cleanly and restore terminal state.
+    app.spectrum.stop();
     app.player.stop();
     let _ = disable_raw_mode();
     let _ = execute!(terminal.backend_mut(), LeaveAlternateScreen);
@@ -315,7 +317,9 @@ async fn run_loop(
                     match app.player.set_audio_device(dev.clone()).await {
                         Ok(()) => {
                             app.active_device_id = dev.clone();
-                            app.config.audio_device = dev;
+                            app.config.audio_device = dev.clone();
+                            app.spectrum.stop();
+                            app.spectrum = visualizer::AudioSpectrum::start(dev);
                             let _ = app.config.save();
                             let label = app
                                 .devices

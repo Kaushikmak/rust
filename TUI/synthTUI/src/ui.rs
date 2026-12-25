@@ -332,11 +332,19 @@ fn render_search(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
 }
 
 fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
-    let block = panel_block("Synced Lyrics (LRCLIB)", focused);
+    let title = if app.lyrics_offset_ms == 0 {
+        "Synced Lyrics (LRCLIB · {/} offset)".to_string()
+    } else {
+        format!(
+            "Synced Lyrics (LRCLIB · {:+}ms · {{/}})",
+            app.lyrics_offset_ms
+        )
+    };
+    let block = panel_block(&title, focused);
     let inner = block.inner(area);
     frame.render_widget(block, area);
 
-    let pos_ms = app.live_position_ms();
+    let pos_ms = (app.live_position_ms() as i64 + app.lyrics_offset_ms).max(0) as u64;
     match &app.lyrics {
         LyricsState::Idle => {
             let p = Paragraph::new("Start playing a track to load synced lyrics.")
@@ -683,14 +691,18 @@ fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_t
     if area.width == 0 || area.height == 0 {
         return;
     }
-    let playing = app.is_playing && !app.is_loading_track;
+    let live_bands = app.spectrum.live_bands();
+    let playing = (app.is_playing && !app.is_loading_track) || live_bands.is_some();
     let pos_ms = app.live_position_ms();
     let t = pos_ms as f32 / 1000.0;
     let seed = app
         .displayed_track()
         .map(|tr| track_seed(&tr.id, &tr.title))
         .unwrap_or(0);
-    let heights = visualizer_heights(area.width as usize, pos_ms, seed, app.volume, playing);
+    let heights = match live_bands {
+        Some(bands) => interpolate_spectrum_bands(&bands, area.width as usize),
+        None => visualizer_heights(area.width as usize, pos_ms, seed, app.volume, playing),
+    };
     let palette = app.active_palette();
 
     let bottom_y = area.y + area.height;
@@ -890,6 +902,27 @@ fn visualizer_heights(
     smooth_heights(&raw)
 }
 
+fn interpolate_spectrum_bands(bands: &[f32], cols: usize) -> Vec<f32> {
+    if cols == 0 || bands.is_empty() {
+        return Vec::new();
+    }
+    let last = (bands.len() - 1) as f32;
+    let raw: Vec<f32> = (0..cols)
+        .map(|i| {
+            let pos = if cols > 1 {
+                i as f32 / (cols - 1) as f32 * last
+            } else {
+                0.0
+            };
+            let lo = (pos.floor() as usize).min(bands.len() - 1);
+            let hi = (lo + 1).min(bands.len() - 1);
+            let frac = pos - lo as f32;
+            (bands[lo] + (bands[hi] - bands[lo]) * frac).clamp(0.0, 1.0)
+        })
+        .collect();
+    smooth_heights(&raw)
+}
+
 fn smooth_heights(raw: &[f32]) -> Vec<f32> {
     let n = raw.len();
     if n < 2 {
@@ -911,7 +944,7 @@ fn smooth_heights(raw: &[f32]) -> Vec<f32> {
 
 fn render_help_modal(frame: &mut Frame, area: Rect) {
     let w = 58.min(area.width.saturating_sub(4));
-    let h = 18.min(area.height.saturating_sub(4));
+    let h = 18.min(area.height.saturating_sub(6).max(1));
     if w == 0 || h == 0 {
         return;
     }
@@ -930,11 +963,11 @@ fn render_help_modal(frame: &mut Frame, area: Rect) {
         Line::from("  Enter              Open playlist / play track / pick device"),
         Line::from("  1..5               Tracks / Search / Lyrics / Queue / Devices"),
         Line::from("  /                  Search (press t to switch tab)"),
-        Line::from(""),
         Line::from(Span::styled("Playback", Style::default().fg(GREEN).add_modifier(Modifier::BOLD))),
         Line::from("  Space              Play / Pause"),
         Line::from("  n / p              Next / Previous track"),
         Line::from("  [ / ]              Seek -5s / +5s"),
+        Line::from("  { / }              Lyrics sync offset -250ms / +250ms"),
         Line::from("  - / +              Volume -5% / +5%"),
         Line::from("  s / r              Toggle Shuffle / Cycle Repeat"),
         Line::from("  a / d              Queue track / Remove from queue"),
@@ -942,7 +975,7 @@ fn render_help_modal(frame: &mut Frame, area: Rect) {
         Line::from("  ? / Esc / q        Close help / Quit"),
     ];
     let p = Paragraph::new(text)
-        .block(panel_block("synthTUI Keybindings", true).style(Style::default().bg(SURFACE)))
+        .block(panel_block("Keybindings", true).style(Style::default().bg(SURFACE)))
         .style(Style::default().fg(TEXT).bg(SURFACE));
     frame.render_widget(p, rect);
 }

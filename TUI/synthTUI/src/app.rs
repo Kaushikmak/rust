@@ -8,6 +8,7 @@ use crate::{
         ConnectDevice, PlaybackSnapshot, PlaylistSummary, RepeatState, SearchResults,
         SpotifyClient, Track,
     },
+    visualizer::AudioSpectrum,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::{
@@ -91,6 +92,10 @@ pub struct App {
     pub lyrics: LyricsState,
     pub lyrics_cache: HashMap<String, LyricsState>,
     pub lyrics_scroll: usize,
+    pub lyrics_offset_ms: i64,
+
+    // Live PipeWire FFT spectrum capture
+    pub spectrum: AudioSpectrum,
 
     // Album cover palette for visualizer (no image rendered)
     pub palette_url: Option<String>,
@@ -133,6 +138,7 @@ impl App {
             .iter()
             .position(|d| d.id == active_device_id)
             .unwrap_or(0);
+        let spectrum = AudioSpectrum::start(active_device_id.clone());
         let volume = config.volume;
         let soloist_device_name = config.soloist_device_name.clone();
 
@@ -166,6 +172,8 @@ impl App {
             lyrics: LyricsState::Idle,
             lyrics_cache: HashMap::new(),
             lyrics_scroll: 0,
+            lyrics_offset_ms: 0,
+            spectrum,
             palette_url: None,
             palette_cache: HashMap::new(),
             current_palette: DEFAULT_CRAYON_PALETTE,
@@ -711,6 +719,14 @@ impl App {
             }
             KeyCode::Char('+') | KeyCode::Char('=') => self.adjust_volume(5),
             KeyCode::Char('-') => self.adjust_volume(-5),
+            KeyCode::Char('}') => {
+                self.lyrics_offset_ms = (self.lyrics_offset_ms + 250).clamp(-10_000, 10_000);
+                self.set_status(format!("Lyrics offset: {:+}ms", self.lyrics_offset_ms));
+            }
+            KeyCode::Char('{') => {
+                self.lyrics_offset_ms = (self.lyrics_offset_ms - 250).clamp(-10_000, 10_000);
+                self.set_status(format!("Lyrics offset: {:+}ms", self.lyrics_offset_ms));
+            }
             KeyCode::Char(']') => self.seek_relative(5_000),
             KeyCode::Char('[') => self.seek_relative(-5_000),
             KeyCode::Char('L') => self.like_current_or_selected(),
