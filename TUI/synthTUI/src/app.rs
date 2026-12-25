@@ -874,10 +874,19 @@ impl App {
     }
 
     fn adjust_volume(&mut self, delta: i16) {
-        let next = (self.volume as i16 + delta).clamp(0, 100) as u8;
-        self.volume = next;
-        self.config.volume = next;
         if self.is_remote_active() {
+            if let Some(dev) = self.active_connect_device.as_ref() {
+                if !dev.supports_volume {
+                    self.set_status(format!(
+                        "{} does not allow remote volume control",
+                        dev.name
+                    ));
+                    return;
+                }
+            }
+            let next = (self.volume as i16 + delta).clamp(0, 100) as u8;
+            self.volume = next;
+            self.config.volume = next;
             let spotify = self.spotify.clone();
             let tx = self.msg_tx.clone();
             tokio::spawn(async move {
@@ -885,9 +894,13 @@ impl App {
                     let _ = tx.send(AppMessage::Error(format!("Volume failed: {e}")));
                 }
             });
-        } else {
-            self.player.set_volume(next);
+            self.set_status(format!("Volume: {next}%"));
+            return;
         }
+        let next = (self.volume as i16 + delta).clamp(0, 100) as u8;
+        self.volume = next;
+        self.config.volume = next;
+        self.player.set_volume(next);
         self.set_status(format!("Volume: {next}%"));
     }
 
@@ -1050,6 +1063,39 @@ impl App {
                 }
                 View::Devices => {
                     if let Some(cd) = self.connect_devices.get(self.device_idx).cloned() {
+                        // Spotify's Connect API returns HTTP 500 when transferring to Soloist's device ID;
+                        // activate locally over Soloist WS and load the synced track directly instead.
+                        if cd.name == self.soloist_device_name {
+                            let resume_track = self.displayed_track().cloned();
+                            let resume_pos_ms = self.live_position_ms() as u32;
+                            let play = self.is_playing;
+                            self.active_connect_device = Some(ConnectDevice {
+                                is_active: true,
+                                ..cd.clone()
+                            });
+                            self.remote_track = None;
+                            self.player.activate();
+                            if let Some(track) = resume_track {
+                                if let Err(e) =
+                                    self.player.load_track(&track, play, resume_pos_ms)
+                                {
+                                    self.set_error(format!("Local transfer failed: {e}"));
+                                } else {
+                                    self.duration_ms = track.duration_ms as u64;
+                                    self.set_status(format!(
+                                        "Active device: {} (local)",
+                                        self.soloist_device_name
+                                    ));
+                                }
+                            } else {
+                                self.set_status(format!(
+                                    "Active device: {} (local)",
+                                    self.soloist_device_name
+                                ));
+                            }
+                            return;
+                        }
+
                         let spotify = self.spotify.clone();
                         let tx = self.msg_tx.clone();
                         let play = self.is_playing;

@@ -50,6 +50,7 @@ pub struct ConnectDevice {
     pub device_type: String,
     pub is_active: bool,
     pub volume_percent: Option<u8>,
+    pub supports_volume: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -440,12 +441,14 @@ pub fn parse_connect_device(v: &Value) -> Option<ConnectDevice> {
     let volume_percent = v["volume_percent"]
         .as_u64()
         .map(|n| n.min(100) as u8);
+    let supports_volume = v["supports_volume"].as_bool().unwrap_or(true);
     Some(ConnectDevice {
         id,
         name,
         device_type,
         is_active,
         volume_percent,
+        supports_volume,
     })
 }
 

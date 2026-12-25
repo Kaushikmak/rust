@@ -630,9 +630,18 @@ fn render_now_playing(frame: &mut Frame, app: &App, area: Rect) {
                 }),
             ));
         }
+        let vol_locked = app
+            .active_connect_device
+            .as_ref()
+            .is_some_and(|d| d.name != app.soloist_device_name && !d.supports_volume);
+        let vol_label = if vol_locked {
+            "VOL ---".to_string()
+        } else {
+            format!("VOL {:>3}%", app.volume)
+        };
         badge_spans.push(Span::styled(
-            format!("VOL {:>3}%", app.volume),
-            Style::default().fg(TEXT),
+            vol_label,
+            Style::default().fg(if vol_locked { MUTED } else { TEXT }),
         ));
 
         let badges = Paragraph::new(Line::from(badge_spans)).alignment(Alignment::Right);
@@ -683,16 +692,19 @@ fn render_full_visualizer(buf: &mut Buffer, area: Rect, app: &App, now_playing_t
     if area.width == 0 || area.height == 0 {
         return;
     }
-    // Strictly FFT-driven from real PipeWire monitor audio — never fake/random sine waves.
+    // Local playback uses strictly real PipeWire FFT audio (flat when silent).
+    // Remote playback on another device has no local PCM stream, so show a calm ambient pulse.
     let live_bands = app.spectrum.live_bands();
-    let has_audio = live_bands.is_some();
+    let remote_playing = app.is_remote_active() && app.is_playing;
+    let has_audio = live_bands.is_some() || remote_playing;
+    let pos_ms = app.live_position_ms();
+    let t = pos_ms as f32 / 1000.0;
     let heights = match live_bands {
         Some(bands) => interpolate_spectrum_bands(&bands, area.width as usize),
+        None if remote_playing => remote_ambient_wave(area.width as usize, t),
         None => vec![0.0; area.width as usize],
     };
     let palette = app.active_palette();
-    let pos_ms = app.live_position_ms();
-    let t = pos_ms as f32 / 1000.0;
 
     let bottom_y = area.y + area.height;
     let np_top = now_playing_top.clamp(area.y, bottom_y);
@@ -836,6 +848,28 @@ fn sample_crayon(t: f32, palette: &Palette) -> (u8, u8, u8) {
     let i1 = (i0 + 1) % len;
     let frac = wrapped - wrapped.floor();
     lerp_rgb(palette[i0], palette[i1], frac)
+}
+
+/// Calm breathing wave used ONLY when music is playing on a remote Spotify Connect
+/// device (where this PC has no local PipeWire PCM stream to analyze via FFT).
+fn remote_ambient_wave(cols: usize, t: f32) -> Vec<f32> {
+    if cols == 0 {
+        return Vec::new();
+    }
+    let raw: Vec<f32> = (0..cols)
+        .map(|i| {
+            let x = if cols > 1 {
+                i as f32 / (cols - 1) as f32
+            } else {
+                0.5
+            };
+            let arch = (x * std::f32::consts::PI).sin().powf(0.7);
+            let swell = 0.5 + 0.5 * (x * 4.5 - t * 1.4).sin();
+            let ripple = 0.5 + 0.5 * (x * 9.0 + t * 0.9).cos();
+            ((0.12 + 0.42 * swell * 0.7 + 0.16 * ripple) * (0.45 + 0.55 * arch)).clamp(0.0, 0.75)
+        })
+        .collect();
+    smooth_heights(&raw)
 }
 
 fn interpolate_spectrum_bands(bands: &[f32], cols: usize) -> Vec<f32> {

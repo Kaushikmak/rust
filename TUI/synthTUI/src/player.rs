@@ -248,6 +248,7 @@ enum WsCmd {
     Play,
     Pause,
     Stop,
+    Activate,
     Seek {
         position_ms: u32,
     },
@@ -286,6 +287,7 @@ fn ws_cmd_to_json(cmd: &WsCmd) -> Vec<Value> {
         }
         WsCmd::Play => vec![json!({ "type": "command", "command": "play" })],
         WsCmd::Pause | WsCmd::Stop => vec![json!({ "type": "command", "command": "pause" })],
+        WsCmd::Activate => vec![json!({ "type": "command", "command": "activate" })],
         WsCmd::Seek { position_ms } => vec![json!({
             "type": "command",
             "command": "seek",
@@ -378,7 +380,7 @@ impl SoloistState {
                 self.last_volume = Some((*volume).min(100));
                 Vec::new()
             }
-            WsCmd::Play | WsCmd::GetState => Vec::new(),
+            WsCmd::Play | WsCmd::Activate | WsCmd::GetState => Vec::new(),
         }
     }
 
@@ -721,6 +723,10 @@ impl PlayerEngine {
 
     pub fn stop(&self) {
         let _ = self.cmd_tx.send(WsCmd::Stop);
+    }
+
+    pub fn activate(&self) {
+        let _ = self.cmd_tx.send(WsCmd::Activate);
     }
 
     pub fn seek(&self, position_ms: u32) {

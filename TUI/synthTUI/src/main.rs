@@ -317,7 +317,7 @@ async fn run_loop(
                     }
                 }
                 if let Some(dev) = app.pending_device_switch.take() {
-                    let was_playing = app.is_playing;
+                    let was_playing = app.is_playing && !app.is_remote_active();
                     let resume_pos_ms = app.live_position_ms() as u32;
                     let cur_track = app.queue.current_track().cloned();
                     terminal.draw(|f| ui::render(f, app))?;
