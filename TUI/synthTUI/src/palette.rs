@@ -134,10 +134,9 @@ pub fn extract_cover_palette(bytes: &[u8]) -> Result<Palette> {
     }
 
     // Run 8 k-means refinement iterations.
-    let mut sums = [[0.0f32; 3]; 6];
     let mut counts = [0u32; 6];
     for _ in 0..8 {
-        sums = [[0.0; 3]; 6];
+        let mut sums = [[0.0f32; 3]; 6];
         counts = [0; 6];
         for &p in &samples {
             let mut best = 0;
