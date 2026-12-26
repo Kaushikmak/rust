@@ -236,6 +236,13 @@ impl App {
             .is_some_and(|d| d.name != self.soloist_device_name)
     }
 
+    fn remote_device_id(&self) -> Option<String> {
+        self.active_connect_device
+            .as_ref()
+            .filter(|d| d.name != self.soloist_device_name)
+            .map(|d| d.id.clone())
+    }
+
     pub fn displayed_track(&self) -> Option<&Track> {
         if self.is_remote_active() {
             self.remote_track
@@ -336,13 +343,17 @@ impl App {
         match event {
             PlayerEvent::AuthState {
                 logged_in,
-                is_active: _,
+                is_active,
                 device_name,
             } => {
                 let was_logged_in = self.soloist_logged_in;
                 self.soloist_logged_in = logged_in;
                 if !device_name.is_empty() {
                     self.soloist_device_name = device_name;
+                }
+                if is_active && self.is_remote_active() {
+                    self.active_connect_device = None;
+                    self.remote_track = None;
                 }
                 if !logged_in {
                     self.set_status(format!(
@@ -488,7 +499,7 @@ impl App {
     }
 
     pub fn start_track(&mut self, track: &Track) {
-        if self.is_remote_active() {
+        if let Some(device_id) = self.remote_device_id() {
             let spotify = self.spotify.clone();
             let tx = self.msg_tx.clone();
             let uri = track.uri.clone();
@@ -503,9 +514,8 @@ impl App {
             self.ensure_palette_for(track);
             self.set_status(format!("Playing: {title} — {artist}"));
             tokio::spawn(async move {
-                if let Err(e) = spotify.play_uri(&uri, 0).await {
-                    let _ = tx.send(AppMessage::Error(format!("Connect play failed: {e}")));
-                }
+                let res = spotify.play_uri(&uri, 0, Some(&device_id)).await;
+                handle_remote_result(&spotify, &tx, "Connect play", &device_id, res, false).await;
             });
             return;
         }
@@ -707,36 +717,29 @@ impl App {
             }
             KeyCode::Char(' ') => self.toggle_play_pause(),
             KeyCode::Char('n') | KeyCode::Char('>') => {
-                if self.is_remote_active() {
+                if let Some(device_id) = self.remote_device_id() {
                     let spotify = self.spotify.clone();
                     let tx = self.msg_tx.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = spotify.next_track().await {
-                            let _ = tx.send(AppMessage::Error(format!("Next failed: {e}")));
-                        } else if let Ok(snap) = spotify.playback_state().await {
-                            let _ = tx.send(AppMessage::ConnectStateSynced(snap));
-                        }
+                        let res = spotify.next_track(Some(&device_id)).await;
+                        handle_remote_result(&spotify, &tx, "Next", &device_id, res, true).await;
                     });
                 } else if let Some(t) = self.queue.next(false) {
                     self.start_track(&t);
                 }
             }
             KeyCode::Char('p') | KeyCode::Char('<') => {
-                if self.is_remote_active() {
+                if let Some(device_id) = self.remote_device_id() {
                     let spotify = self.spotify.clone();
                     let tx = self.msg_tx.clone();
                     let restart = self.live_position_ms() > 3_000;
                     tokio::spawn(async move {
                         let res = if restart {
-                            spotify.seek(0).await
+                            spotify.seek(0, Some(&device_id)).await
                         } else {
-                            spotify.prev_track().await
+                            spotify.prev_track(Some(&device_id)).await
                         };
-                        if let Err(e) = res {
-                            let _ = tx.send(AppMessage::Error(format!("Prev failed: {e}")));
-                        } else if let Ok(snap) = spotify.playback_state().await {
-                            let _ = tx.send(AppMessage::ConnectStateSynced(snap));
-                        }
+                        handle_remote_result(&spotify, &tx, "Prev", &device_id, res, true).await;
                     });
                 } else if self.live_position_ms() > 3_000 {
                     self.player.seek(0);
@@ -751,13 +754,13 @@ impl App {
                 let enabled = self.queue.shuffle;
                 let state = if enabled { "ON" } else { "OFF" };
                 self.set_status(format!("Shuffle: {state}"));
-                if self.is_remote_active() {
+                if let Some(device_id) = self.remote_device_id() {
                     let spotify = self.spotify.clone();
                     let tx = self.msg_tx.clone();
                     tokio::spawn(async move {
-                        if let Err(e) = spotify.set_shuffle(enabled).await {
-                            let _ = tx.send(AppMessage::Error(format!("Shuffle failed: {e}")));
-                        }
+                        let res = spotify.set_shuffle(enabled, Some(&device_id)).await;
+                        handle_remote_result(&spotify, &tx, "Shuffle", &device_id, res, false)
+                            .await;
                     });
                 }
             }
@@ -765,7 +768,7 @@ impl App {
                 self.queue.repeat = self.queue.repeat.cycle();
                 let mode = self.queue.repeat;
                 self.set_status(format!("Repeat: {}", mode.label()));
-                if self.is_remote_active() {
+                if let Some(device_id) = self.remote_device_id() {
                     let spotify = self.spotify.clone();
                     let tx = self.msg_tx.clone();
                     let api_mode = match mode {
@@ -774,9 +777,9 @@ impl App {
                         RepeatMode::One => RepeatState::Track,
                     };
                     tokio::spawn(async move {
-                        if let Err(e) = spotify.set_repeat(api_mode).await {
-                            let _ = tx.send(AppMessage::Error(format!("Repeat failed: {e}")));
-                        }
+                        let res = spotify.set_repeat(api_mode, Some(&device_id)).await;
+                        handle_remote_result(&spotify, &tx, "Repeat", &device_id, res, false)
+                            .await;
                     });
                 }
             }
@@ -843,7 +846,7 @@ impl App {
     }
 
     fn toggle_play_pause(&mut self) {
-        if self.is_remote_active() {
+        if let Some(device_id) = self.remote_device_id() {
             let spotify = self.spotify.clone();
             let tx = self.msg_tx.clone();
             let pause = self.is_playing;
@@ -859,13 +862,12 @@ impl App {
             }
             tokio::spawn(async move {
                 let res = if pause {
-                    spotify.pause().await
+                    spotify.pause(Some(&device_id)).await
                 } else {
-                    spotify.resume().await
+                    spotify.resume(Some(&device_id)).await
                 };
-                if let Err(e) = res {
-                    let _ = tx.send(AppMessage::Error(format!("Playback control failed: {e}")));
-                }
+                handle_remote_result(&spotify, &tx, "Playback control", &device_id, res, false)
+                    .await;
             });
             return;
         }
@@ -892,7 +894,7 @@ impl App {
     }
 
     fn adjust_volume(&mut self, delta: i16) {
-        if self.is_remote_active() {
+        if let Some(device_id) = self.remote_device_id() {
             if let Some(dev) = self.active_connect_device.as_ref() {
                 if !dev.supports_volume {
                     self.set_status(format!(
@@ -908,9 +910,8 @@ impl App {
             let spotify = self.spotify.clone();
             let tx = self.msg_tx.clone();
             tokio::spawn(async move {
-                if let Err(e) = spotify.set_volume(next).await {
-                    let _ = tx.send(AppMessage::Error(format!("Volume failed: {e}")));
-                }
+                let res = spotify.set_volume(next, Some(&device_id)).await;
+                handle_remote_result(&spotify, &tx, "Volume", &device_id, res, false).await;
             });
             self.set_status(format!("Volume: {next}%"));
             return;
@@ -923,23 +924,22 @@ impl App {
     }
 
     fn seek_relative(&mut self, delta_ms: i64) {
-        if self.displayed_track().is_none() {
+        if self.displayed_track().is_none() || self.duration_ms == 0 {
             return;
         }
         let cur = self.live_position_ms() as i64;
         let max = self.duration_ms as i64;
-        let target = (cur + delta_ms).clamp(0, max.max(0)) as u64;
+        let target = (cur + delta_ms).clamp(0, max) as u64;
         self.position_ms = target;
         if self.is_playing {
             self.position_updated_at = Some(Instant::now());
         }
-        if self.is_remote_active() {
+        if let Some(device_id) = self.remote_device_id() {
             let spotify = self.spotify.clone();
             let tx = self.msg_tx.clone();
             tokio::spawn(async move {
-                if let Err(e) = spotify.seek(target as u32).await {
-                    let _ = tx.send(AppMessage::Error(format!("Seek failed: {e}")));
-                }
+                let res = spotify.seek(target as u32, Some(&device_id)).await;
+                handle_remote_result(&spotify, &tx, "Seek", &device_id, res, false).await;
             });
         } else {
             self.player.seek(target as u32);
@@ -1207,6 +1207,52 @@ impl App {
     }
 }
 
+async fn handle_remote_result(
+    spotify: &SpotifyClient,
+    tx: &mpsc::UnboundedSender<AppMessage>,
+    action: &str,
+    device_id: &str,
+    res: anyhow::Result<()>,
+    resync_on_ok: bool,
+) {
+    match res {
+        Ok(()) => {
+            if resync_on_ok {
+                if let Ok(snap) = spotify.playback_state().await {
+                    let _ = tx.send(AppMessage::ConnectStateSynced(snap));
+                }
+            }
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            if msg.contains("404") {
+                if let Ok(snap) = spotify.playback_state().await {
+                    let message = classify_remote_404(action, device_id, snap.as_ref(), &msg);
+                    let _ = tx.send(AppMessage::ConnectStateSynced(snap));
+                    let _ = tx.send(AppMessage::Error(message));
+                    return;
+                }
+            }
+            let _ = tx.send(AppMessage::Error(format!("{action} failed: {msg}")));
+        }
+    }
+}
+
+fn classify_remote_404(
+    action: &str,
+    device_id: &str,
+    snap: Option<&PlaybackSnapshot>,
+    raw_err: &str,
+) -> String {
+    match snap {
+        None => format!("{action} failed: no active Spotify device"),
+        Some(s) if s.device.as_ref().map(|d| d.id.as_str()) != Some(device_id) => {
+            format!("{action} failed: active device changed, state synced")
+        }
+        Some(_) => format!("{action} failed: {raw_err}"),
+    }
+}
+
 fn shift_idx(current: usize, delta: isize, len: usize) -> usize {
     if len == 0 {
         return 0;
@@ -1245,5 +1291,39 @@ mod tests {
         // Real seek / large drift snaps immediately.
         assert_eq!(smooth_clock_sync(10_000, 15_000), 15_000);
         assert_eq!(smooth_clock_sync(10_000, 4_000), 4_000);
+    }
+
+    #[test]
+    fn classify_remote_404_explains_stale_or_changed_device() {
+        assert_eq!(
+            classify_remote_404("Seek", "dev-1", None, "404 Not Found"),
+            "Seek failed: no active Spotify device"
+        );
+        let other = PlaybackSnapshot {
+            track: None,
+            is_playing: true,
+            progress_ms: 0,
+            volume_percent: Some(50),
+            shuffle_state: false,
+            repeat_state: RepeatState::Off,
+            device: Some(ConnectDevice {
+                id: "dev-2".to_string(),
+                name: "synthTUI".to_string(),
+                device_type: "Computer".to_string(),
+                is_active: true,
+                volume_percent: Some(50),
+                supports_volume: true,
+            }),
+        };
+        assert_eq!(
+            classify_remote_404("Seek", "dev-1", Some(&other), "404 Not Found"),
+            "Seek failed: active device changed, state synced"
+        );
+        let mut same = other;
+        same.device.as_mut().unwrap().id = "dev-1".to_string();
+        assert_eq!(
+            classify_remote_404("Seek", "dev-1", Some(&same), "Spotify API 404 Not Found: Not found."),
+            "Seek failed: Spotify API 404 Not Found: Not found."
+        );
     }
 }

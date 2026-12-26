@@ -377,8 +377,13 @@ impl SpotifyClient {
         self.request_ok(Method::PUT, &url, Some(&body)).await
     }
 
-    pub async fn play_uri(&self, uri: &str, position_ms: u32) -> Result<()> {
-        let url = format!("{API_BASE}/me/player/play");
+    pub async fn play_uri(
+        &self,
+        uri: &str,
+        position_ms: u32,
+        device_id: Option<&str>,
+    ) -> Result<()> {
+        let url = with_device_id(format!("{API_BASE}/me/player/play"), device_id);
         let body = serde_json::json!({
             "uris": [uri],
             "position_ms": position_ms,
@@ -386,49 +391,61 @@ impl SpotifyClient {
         self.request_ok(Method::PUT, &url, Some(&body)).await
     }
 
-    pub async fn resume(&self) -> Result<()> {
-        let url = format!("{API_BASE}/me/player/play");
+    pub async fn resume(&self, device_id: Option<&str>) -> Result<()> {
+        let url = with_device_id(format!("{API_BASE}/me/player/play"), device_id);
         self.request_ok(Method::PUT, &url, None).await
     }
 
-    pub async fn pause(&self) -> Result<()> {
-        let url = format!("{API_BASE}/me/player/pause");
+    pub async fn pause(&self, device_id: Option<&str>) -> Result<()> {
+        let url = with_device_id(format!("{API_BASE}/me/player/pause"), device_id);
         self.request_ok(Method::PUT, &url, None).await
     }
 
-    pub async fn next_track(&self) -> Result<()> {
-        let url = format!("{API_BASE}/me/player/next");
+    pub async fn next_track(&self, device_id: Option<&str>) -> Result<()> {
+        let url = with_device_id(format!("{API_BASE}/me/player/next"), device_id);
         self.request_ok(Method::POST, &url, None).await
     }
 
-    pub async fn prev_track(&self) -> Result<()> {
-        let url = format!("{API_BASE}/me/player/previous");
+    pub async fn prev_track(&self, device_id: Option<&str>) -> Result<()> {
+        let url = with_device_id(format!("{API_BASE}/me/player/previous"), device_id);
         self.request_ok(Method::POST, &url, None).await
     }
 
-    pub async fn seek(&self, position_ms: u32) -> Result<()> {
-        let url = format!("{API_BASE}/me/player/seek?position_ms={position_ms}");
+    pub async fn seek(&self, position_ms: u32, device_id: Option<&str>) -> Result<()> {
+        let url = with_device_id(
+            format!("{API_BASE}/me/player/seek?position_ms={position_ms}"),
+            device_id,
+        );
         self.request_ok(Method::PUT, &url, None).await
     }
 
-    pub async fn set_volume(&self, pct: u8) -> Result<()> {
+    pub async fn set_volume(&self, pct: u8, device_id: Option<&str>) -> Result<()> {
         let vol = pct.min(100);
-        let url = format!("{API_BASE}/me/player/volume?volume_percent={vol}");
+        let url = with_device_id(
+            format!("{API_BASE}/me/player/volume?volume_percent={vol}"),
+            device_id,
+        );
         self.request_ok(Method::PUT, &url, None).await
     }
 
-    pub async fn set_shuffle(&self, enabled: bool) -> Result<()> {
-        let url = format!("{API_BASE}/me/player/shuffle?state={enabled}");
+    pub async fn set_shuffle(&self, enabled: bool, device_id: Option<&str>) -> Result<()> {
+        let url = with_device_id(
+            format!("{API_BASE}/me/player/shuffle?state={enabled}"),
+            device_id,
+        );
         self.request_ok(Method::PUT, &url, None).await
     }
 
-    pub async fn set_repeat(&self, state: RepeatState) -> Result<()> {
+    pub async fn set_repeat(&self, state: RepeatState, device_id: Option<&str>) -> Result<()> {
         let s = match state {
             RepeatState::Off => "off",
             RepeatState::Context => "context",
             RepeatState::Track => "track",
         };
-        let url = format!("{API_BASE}/me/player/repeat?state={s}");
+        let url = with_device_id(
+            format!("{API_BASE}/me/player/repeat?state={s}"),
+            device_id,
+        );
         self.request_ok(Method::PUT, &url, None).await
     }
 }
@@ -487,11 +504,27 @@ fn build_search_url_for(query: &str, types: &str) -> String {
     format!("{API_BASE}/search?q={encoded}&type={types}&limit={SEARCH_LIMIT}")
 }
 
+fn with_device_id(url: String, device_id: Option<&str>) -> String {
+    let Some(id) = device_id.map(str::trim).filter(|s| !s.is_empty()) else {
+        return url;
+    };
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let encoded = crate::auth::percent_encode(id);
+    format!("{url}{sep}device_id={encoded}")
+}
+
 fn format_api_error(status: reqwest::StatusCode, body: &str) -> String {
     if let Ok(json) = serde_json::from_str::<Value>(body) {
         if let Some(msg) = json["error"]["message"].as_str().map(str::trim) {
             if !msg.is_empty() {
                 let single_line = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+                if let Some(reason) = json["error"]["reason"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|r| !r.is_empty() && !single_line.contains(r))
+                {
+                    return format!("Spotify API {status}: {single_line} ({reason})");
+                }
                 return format!("Spotify API {status}: {single_line}");
             }
         }
@@ -648,6 +681,11 @@ mod tests {
             format_api_error(reqwest::StatusCode::BAD_REQUEST, json_body),
             "Spotify API 400 Bad Request: Invalid limit"
         );
+        let with_reason = "{\"error\":{\"status\":404,\"message\":\"Not found.\",\"reason\":\"NO_ACTIVE_DEVICE\"}}";
+        assert_eq!(
+            format_api_error(reqwest::StatusCode::NOT_FOUND, with_reason),
+            "Spotify API 404 Not Found: Not found. (NO_ACTIVE_DEVICE)"
+        );
         assert_eq!(
             format_api_error(reqwest::StatusCode::BAD_GATEWAY, "upstream\n  timeout"),
             "Spotify API 502 Bad Gateway: upstream timeout"
@@ -655,6 +693,25 @@ mod tests {
         assert_eq!(
             format_api_error(reqwest::StatusCode::NOT_FOUND, "   "),
             "Spotify API 404 Not Found"
+        );
+    }
+
+    #[test]
+    fn with_device_id_appends_encoded_param() {
+        assert_eq!(
+            with_device_id(
+                "https://api.spotify.com/v1/me/player/seek?position_ms=1000".to_string(),
+                Some("abc 123")
+            ),
+            "https://api.spotify.com/v1/me/player/seek?position_ms=1000&device_id=abc%20123"
+        );
+        assert_eq!(
+            with_device_id("https://api.spotify.com/v1/me/player/pause".to_string(), Some("id1")),
+            "https://api.spotify.com/v1/me/player/pause?device_id=id1"
+        );
+        assert_eq!(
+            with_device_id("https://api.spotify.com/v1/me/player/pause".to_string(), None),
+            "https://api.spotify.com/v1/me/player/pause"
         );
     }
 
