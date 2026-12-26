@@ -306,12 +306,57 @@ fn into_state(data: LrcLibResponse, title: &str) -> LyricsState {
         }
     }
     if let Some(plain) = data.plain_lyrics {
-        let lines: Vec<String> = plain.lines().map(ToOwned::to_owned).collect();
+        let lines: Vec<String> = plain.lines().map(sanitize_lyric_line).collect();
         if !lines.is_empty() {
             return LyricsState::Plain(lines);
         }
     }
     LyricsState::NotFound(format!("No lyrics found for \"{title}\""))
+}
+
+/// Keeps all real language characters (Devanagari, Arabic, CJK, Cyrillic, emoji, etc.)
+/// while stripping invisible BiDi/zero-width controls and orphaned leading combining marks
+/// that render as dotted-circle ghost glyphs (`◌ा`) in terminals.
+pub fn sanitize_lyric_line(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{200B}'..='\u{200F}'
+                    | '\u{202A}'..='\u{202E}'
+                    | '\u{2060}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{FEFF}'
+                    | '\u{FFFD}'
+            ) && (!c.is_control() || c == ' ')
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    trimmed
+        .trim_start_matches(is_combining_mark)
+        .trim()
+        .to_string()
+}
+
+fn is_combining_mark(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0300..=0x036F
+            | 0x0900..=0x0903
+            | 0x093A..=0x094F
+            | 0x0951..=0x0957
+            | 0x0962..=0x0963
+            | 0x0981..=0x0983
+            | 0x09BC..=0x09CD
+            | 0x0A01..=0x0A03
+            | 0x0A3C..=0x0A51
+            | 0x0B82..=0x0BCD
+            | 0x0C00..=0x0C03
+            | 0x0C3E..=0x0C56
+            | 0x064B..=0x065F
+            | 0x0670
+    )
 }
 
 pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
@@ -331,7 +376,7 @@ pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
                 break;
             }
         }
-        let text = rest.trim().to_string();
+        let text = sanitize_lyric_line(rest);
         for time_ms in timestamps {
             lines.push(LyricLine {
                 time_ms,
@@ -524,5 +569,14 @@ mod tests {
         };
         let best = pick_best_candidate(vec![non_latin, roman], &track).unwrap();
         assert!(best.synced_lyrics.unwrap().contains("Lafz kitne hi"));
+    }
+
+    #[test]
+    fn sanitize_keeps_multilingual_text_and_strips_orphan_marks() {
+        assert_eq!(sanitize_lyric_line("\u{200B}लैला लाई\u{200F}"), "लैला लाई");
+        assert_eq!(sanitize_lyric_line("\u{093E}Hello"), "Hello");
+        assert_eq!(sanitize_lyric_line("こんにちは 世界"), "こんにちは 世界");
+        assert_eq!(sanitize_lyric_line("안녕하세요"), "안녕하세요");
+        assert_eq!(sanitize_lyric_line("Привет мир"), "Привет мир");
     }
 }

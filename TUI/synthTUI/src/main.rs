@@ -290,7 +290,45 @@ async fn run_loop(
     let mut sync_tick = tokio::time::interval(Duration::from_millis(2500));
     sync_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
+    // Track UI transitions so we issue a full terminal clear whenever tabs, modals,
+    // tracks, or complex-script (Indic/RTL/combining) lyric lines change — prevents
+    // VTE/Ptyxis/GNOME Terminal from leaving orphaned combining-mark ghost cells (`◌ा`).
+    let mut prev_view = app.view;
+    let mut prev_focus = app.focus;
+    let mut prev_help = app.show_help;
+    let mut prev_track_id = app.displayed_track().map(|t| t.id.clone());
+    let mut prev_lyric_sig: Option<(usize, bool)> = None;
+
     while !app.should_quit {
+        let cur_track_id = app.displayed_track().map(|t| t.id.clone());
+        let cur_lyric_sig = match &app.lyrics {
+            lyrics::LyricsState::Synced(lines) if app.view == app::View::Lyrics => {
+                let idx = lyrics::active_lyric_index(lines, app.live_position_ms()).unwrap_or(0);
+                let has_non_ascii = lines.iter().any(|l| !l.text.is_ascii());
+                Some((idx, has_non_ascii))
+            }
+            lyrics::LyricsState::Plain(lines) if app.view == app::View::Lyrics => {
+                let has_non_ascii = lines.iter().any(|l| !l.is_ascii());
+                Some((app.lyrics_scroll, has_non_ascii))
+            }
+            _ => None,
+        };
+        let lyric_redraw_needs_clear = cur_lyric_sig != prev_lyric_sig
+            && (cur_lyric_sig.is_some_and(|(_, non_ascii)| non_ascii)
+                || prev_lyric_sig.is_some_and(|(_, non_ascii)| non_ascii));
+        if app.view != prev_view
+            || app.focus != prev_focus
+            || app.show_help != prev_help
+            || cur_track_id != prev_track_id
+            || lyric_redraw_needs_clear
+        {
+            terminal.clear()?;
+            prev_view = app.view;
+            prev_focus = app.focus;
+            prev_help = app.show_help;
+            prev_track_id = cur_track_id;
+            prev_lyric_sig = cur_lyric_sig;
+        }
         terminal.draw(|f| ui::render(f, app))?;
 
         tokio::select! {

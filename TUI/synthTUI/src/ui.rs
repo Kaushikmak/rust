@@ -389,7 +389,7 @@ fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
             let mut used = 0usize;
             for (i, l) in lines.iter().enumerate().skip(start) {
                 let cost = (if i > start { spacer } else { 0 })
-                    + l.chars().count().max(1).div_ceil(width);
+                    + Line::from(l.as_str()).width().max(1).div_ceil(width);
                 if used + cost > height && !rendered.is_empty() {
                     break;
                 }
@@ -424,9 +424,9 @@ fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
             // pane fills cleanly without cutting off upcoming/bottom lines.
             let row_cost = |i: usize| -> usize {
                 let raw = if lines[i].text.is_empty() {
-                    "···".len()
+                    Line::from("···").width()
                 } else {
-                    lines[i].text.chars().count()
+                    Line::from(lines[i].text.as_str()).width()
                 };
                 let extra = if active == Some(i) { 10 } else { 0 };
                 (raw + extra).div_ceil(width).max(1)
@@ -490,8 +490,13 @@ fn render_lyrics(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
                 }
                 let text = if l.text.is_empty() { "···" } else { &l.text };
                 if active == Some(i) {
+                    let display = if text.is_ascii() {
+                        text.to_uppercase()
+                    } else {
+                        text.to_string()
+                    };
                     rendered.push(Line::from(Span::styled(
-                        format!("  ▸  {}  ◂  ", text.to_uppercase()),
+                        format!("  ▸  {display}  ◂  "),
                         Style::default()
                             .fg(GREEN)
                             .bg(SURFACE)
