@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
   <meta name="description" content="synthTUI — A fast, keyboard-first Rust Spotify TUI with official Soloist lossless playback, Spotify Connect cross-device sync, PipeWire FFT visuals, and smart synced lyrics.">
-  <meta name="theme-color" content="#0d0f0e">
+  <meta name="theme-color" content="#0c0e0d">
   <title>synthTUI — Spotify, rebuilt for the terminal</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -20,7 +20,7 @@
       </a>
       <nav aria-label="Primary">
         <ul class="nav-list">
-          <li><a href="#demo">Demo</a></li>
+          <li><a href="#demo">Preview</a></li>
           <li><a href="#features">Features</a></li>
           <li><a href="#install">Install</a></li>
         </ul>
@@ -37,11 +37,12 @@
         <span>GitHub</span>
       </a>
     </div>
+    <div class="scroll-progress" aria-hidden="true"></div>
   </header>
 
   <main id="main-content">
     <section id="top" class="hero">
-      <div class="container">
+      <div class="container hero-inner">
         <p class="eyebrow">
           <span class="eyebrow-dot" aria-hidden="true"></span>
           <span>Rust TUI · Linux x86_64 · PipeWire</span>
@@ -63,7 +64,7 @@
             </svg>
             <span>View on GitHub</span>
           </a>
-          <a class="btn btn-secondary" href="#demo">Try live preview</a>
+          <a class="btn btn-secondary" href="#install">Install now</a>
         </div>
         <ul class="spec-strip" aria-label="Key technical highlights">
           <li><strong>Rust 2024</strong> edition</li>
@@ -76,25 +77,20 @@
 
     <section id="demo" class="section demo-section">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head reveal-block">
           <h2>Interactive preview</h2>
           <p class="section-sub">
-            Switch views, transfer playback between devices, or cycle the 4 visualizer themes with
-            <kbd>Ctrl+←</kbd> / <kbd>Ctrl+→</kbd>.
+            Switch between Tracks, Synced Lyrics, and Spotify Connect Devices, or press
+            <kbd>1</kbd> / <kbd>3</kbd> / <kbd>5</kbd> to explore.
           </p>
         </div>
 
-        <div class="demo-controls">
-          <div class="theme-group" role="group" aria-label="Visualizer theme">
-            <button type="button" class="pill-btn" data-theme="cover" aria-pressed="true">Cover Art</button>
-            <button type="button" class="pill-btn" data-theme="aurora" aria-pressed="false">Aurora</button>
-            <button type="button" class="pill-btn" data-theme="cyberpunk" aria-pressed="false">Cyberpunk</button>
-            <button type="button" class="pill-btn" data-theme="off" aria-pressed="false">Off</button>
-          </div>
+        <div class="demo-controls reveal-block">
+          <p class="demo-hint">Simulated live PipeWire spectrum &amp; playback clock</p>
           <button type="button" class="pill-btn play-toggle" id="play-toggle">Pause</button>
         </div>
 
-        <div class="terminal-window" data-theme="cover">
+        <div class="terminal-window scroll-stage">
           <canvas id="fft-canvas" class="fft-canvas" aria-hidden="true"></canvas>
 
           <div class="terminal-chrome">
@@ -103,15 +99,15 @@
               <span class="dot yellow"></span>
               <span class="dot green"></span>
             </span>
-            <span class="chrome-title" id="chrome-title">synthtui — Cover Art Theme · Local PipeWire FFT</span>
+            <span class="chrome-title" id="chrome-title">synthtui — Local PipeWire FFT</span>
             <span class="chrome-meta" id="chrome-meta">LOSSLESS 24-BIT</span>
           </div>
 
           <div class="terminal-body">
             <div class="tablist" role="tablist" aria-label="synthTUI views">
-              <button type="button" role="tab" id="tab-tracks" aria-selected="true" tabindex="0">1 Tracks</button>
-              <button type="button" role="tab" id="tab-lyrics" aria-selected="false" tabindex="-1">3 Lyrics</button>
-              <button type="button" role="tab" id="tab-devices" aria-selected="false" tabindex="-1">5 Devices</button>
+              <button type="button" role="tab" id="tab-tracks" data-group="demo" aria-selected="true" tabindex="0">1 Tracks</button>
+              <button type="button" role="tab" id="tab-lyrics" data-group="demo" aria-selected="false" tabindex="-1">3 Lyrics</button>
+              <button type="button" role="tab" id="tab-devices" data-group="demo" aria-selected="false" tabindex="-1">5 Devices</button>
             </div>
 
             <div class="terminal-grid">
@@ -128,7 +124,7 @@
               </aside>
 
               <div class="panels-cell">
-                <div role="tabpanel" id="panel-tracks" aria-labelledby="tab-tracks">
+                <div role="tabpanel" id="panel-tracks" data-group="demo" aria-labelledby="tab-tracks">
                   <div class="panel-inner">
                     <p class="pane-label">♥ Liked Songs</p>
                     <table class="track-table">
@@ -146,14 +142,14 @@
                   </div>
                 </div>
 
-                <div role="tabpanel" id="panel-lyrics" aria-labelledby="tab-lyrics" hidden="until-found">
+                <div role="tabpanel" id="panel-lyrics" data-group="demo" aria-labelledby="tab-lyrics" hidden="until-found">
                   <div class="panel-inner lyrics-panel">
                     <p class="pane-label">Synced Lyrics · LRCLIB</p>
                     <div class="lyrics-lines" id="lyrics-lines"></div>
                   </div>
                 </div>
 
-                <div role="tabpanel" id="panel-devices" aria-labelledby="tab-devices" hidden="until-found">
+                <div role="tabpanel" id="panel-devices" data-group="demo" aria-labelledby="tab-devices" hidden="until-found">
                   <div class="panel-inner">
                     <p class="pane-label">Devices (Spotify Connect &amp; Local PipeWire)</p>
                     <ul class="device-list" id="device-list"></ul>
@@ -186,25 +182,25 @@
                 <span class="np-time" id="np-time">01:28 / 03:20</span>
               </div>
               <div class="np-status">
-                <span id="np-status-text">Visualizer theme: Cover Art · Real-time PipeWire FFT active</span>
-                <span class="np-keys">Ctrl+←/→:Theme · 1/3/5:Views</span>
+                <span id="np-status-text">Real-time PipeWire FFT active</span>
+                <span class="np-keys">1/3/5:Views · Click track or device</span>
               </div>
             </div>
           </div>
         </div>
 
-        <div class="shots-row" aria-label="Actual synthTUI screenshots">
-          <button type="button" class="shot-card" data-shot="../assets/tracks-blinding-lights.png" data-caption="Cover Art theme · Local lossless playback & PipeWire FFT">
-            <img src="../assets/tracks-blinding-lights.png" alt="synthTUI Tracks view using the Cover Art k-means visualizer theme" width="1280" height="720" loading="lazy">
-            <span>Cover Art · Tracks</span>
+        <div class="shots-row stagger-group" aria-label="Actual synthTUI screenshots">
+          <button type="button" class="shot-card" data-shot="../assets/tracks-blinding-lights.png" data-caption="Tracks &amp; library view · Local lossless playback &amp; PipeWire FFT">
+            <img src="../assets/tracks-blinding-lights.png" alt="synthTUI Tracks view showing Liked Songs and live spectrum bar" width="1280" height="720" loading="lazy">
+            <span>Tracks &amp; Playback</span>
           </button>
-          <button type="button" class="shot-card" data-shot="../assets/lyrics-blinding-lights.png" data-caption="Aurora theme · Spotlight synced lyrics via LRCLIB">
-            <img src="../assets/lyrics-blinding-lights.png" alt="synthTUI Lyrics view using the Aurora theme and spotlight active line" width="1280" height="720" loading="lazy">
-            <span>Aurora · Synced Lyrics</span>
+          <button type="button" class="shot-card" data-shot="../assets/lyrics-blinding-lights.png" data-caption="Spotlight synced lyrics fetched via LRCLIB">
+            <img src="../assets/lyrics-blinding-lights.png" alt="synthTUI Lyrics view with spotlight highlighted active lyric line" width="1280" height="720" loading="lazy">
+            <span>Synced Lyrics</span>
           </button>
-          <button type="button" class="shot-card" data-shot="../assets/devices-connect.png" data-caption="Cyberpunk theme · Live remote sync to Nothing Phone (1)">
-            <img src="../assets/devices-connect.png" alt="synthTUI Devices view synced to Nothing Phone via Spotify Connect with Cyberpunk theme" width="1280" height="720" loading="lazy">
-            <span>Cyberpunk · Connect Sync</span>
+          <button type="button" class="shot-card" data-shot="../assets/devices-connect.png" data-caption="Live remote sync to Nothing Phone (1) via Spotify Connect">
+            <img src="../assets/devices-connect.png" alt="synthTUI Devices view synced to Nothing Phone via Spotify Connect" width="1280" height="720" loading="lazy">
+            <span>Spotify Connect Devices</span>
           </button>
         </div>
       </div>
@@ -212,12 +208,12 @@
 
     <section id="features" class="section">
       <div class="container">
-        <div class="section-head">
+        <div class="section-head reveal-block">
           <h2>Built minimal. Engineered deep.</h2>
           <p class="section-sub">Everything needed to live inside your terminal without losing Spotify Connect.</p>
         </div>
 
-        <ul class="feature-grid">
+        <ul class="feature-grid stagger-group">
           <li class="feature-card">
             <h3>Cross-device Connect sync</h3>
             <p>Polls playback every 2.5s with RTT/2 compensation and a 350ms drift deadband. Transfers back to local Soloist over WebSocket and recovers cleanly from 404 device drops.</p>
@@ -231,12 +227,12 @@
             <p>Zero-dependency radix-2 FFT (22.05&nbsp;kHz, 1024-pt Hann window, 32 log bands) tapping PipeWire monitors directly. Switches to a calm ambient wave for remote audio.</p>
           </li>
           <li class="feature-card">
-            <h3>4 switchable themes</h3>
-            <p>Deterministic k-means (<em>k</em>=6) palette extraction from album covers, plus Aurora, Cyberpunk, and clean Off mode — cross-faded smoothly with <code>Ctrl+←</code> / <code>Ctrl+→</code>.</p>
+            <h3>Built-in visualizer modes</h3>
+            <p>Switch themes directly inside the terminal with <code>Ctrl+←</code> / <code>Ctrl+→</code> (including cover-derived palettes and a clean Off mode) with smooth cross-fades.</p>
           </li>
           <li class="feature-card">
             <h3>Smart synced lyrics</h3>
-            <p>Ranks LRCLIB candidates by exact sub-second duration and version tags, with multilingual script safety and automatic terminal clearing to prevent combining-mark ghosts.</p>
+            <p>Ranks LRCLIB candidates by exact sub-second duration and version tags, with full Unicode script support and clean redraws that prevent combining-mark artifacts.</p>
           </li>
           <li class="feature-card">
             <h3>Keyboard-first &amp; tiny</h3>
@@ -248,15 +244,99 @@
 
     <section id="install" class="section">
       <div class="container install-wrap">
-        <div class="section-head">
-          <h2>Install in three commands</h2>
-          <p class="section-sub">Requires Linux x86_64 with PipeWire, Rust (Edition 2024), and Spotify Premium.</p>
+        <div class="section-head reveal-block">
+          <h2>Installation</h2>
+          <p class="section-sub">
+            Install via your Linux package manager, Cargo, or prebuilt tarball. Requires
+            <strong>Linux x86_64</strong>, <strong>PipeWire</strong>, and <strong>Spotify Premium</strong>.
+          </p>
         </div>
 
-        <ol class="install-steps">
+        <div class="install-box reveal-block">
+          <div class="tablist install-tablist" role="tablist" aria-label="Installation method">
+            <button type="button" role="tab" id="inst-tab-deb" data-group="install" aria-selected="true" tabindex="0">apt / .deb</button>
+            <button type="button" role="tab" id="inst-tab-rpm" data-group="install" aria-selected="false" tabindex="-1">dnf / .rpm</button>
+            <button type="button" role="tab" id="inst-tab-arch" data-group="install" aria-selected="false" tabindex="-1">Arch / AUR</button>
+            <button type="button" role="tab" id="inst-tab-cargo" data-group="install" aria-selected="false" tabindex="-1">Cargo</button>
+            <button type="button" role="tab" id="inst-tab-tar" data-group="install" aria-selected="false" tabindex="-1">Tarball</button>
+            <button type="button" role="tab" id="inst-tab-src" data-group="install" aria-selected="false" tabindex="-1">Source</button>
+          </div>
+
+          <div class="panels-cell">
+            <div role="tabpanel" id="inst-panel-deb" data-group="install" aria-labelledby="inst-tab-deb">
+              <div class="install-panel-inner">
+                <div class="step-header">
+                  <span>Ubuntu / Debian (.deb from GitHub Releases)</span>
+                  <button type="button" class="copy-btn" data-copy="curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui_0.1.0-1_amd64.deb && sudo apt install ./synthtui_0.1.0-1_amd64.deb">Copy</button>
+                </div>
+                <pre><code>curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui_0.1.0-1_amd64.deb
+sudo apt install ./synthtui_0.1.0-1_amd64.deb</code></pre>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="inst-panel-rpm" data-group="install" aria-labelledby="inst-tab-rpm" hidden="until-found">
+              <div class="install-panel-inner">
+                <div class="step-header">
+                  <span>Fedora / RHEL (.rpm from GitHub Releases)</span>
+                  <button type="button" class="copy-btn" data-copy="curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-0.1.0-1.x86_64.rpm && sudo dnf install ./synthtui-0.1.0-1.x86_64.rpm">Copy</button>
+                </div>
+                <pre><code>curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-0.1.0-1.x86_64.rpm
+sudo dnf install ./synthtui-0.1.0-1.x86_64.rpm</code></pre>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="inst-panel-arch" data-group="install" aria-labelledby="inst-tab-arch" hidden="until-found">
+              <div class="install-panel-inner">
+                <div class="step-header">
+                  <span>Arch Linux (using included PKGBUILD)</span>
+                  <button type="button" class="copy-btn" data-copy="git clone https://github.com/Kaushikmak/rust.git && cd rust/TUI/synthTUI/packaging/arch && makepkg -si">Copy</button>
+                </div>
+                <pre><code>git clone https://github.com/Kaushikmak/rust.git
+cd rust/TUI/synthTUI/packaging/arch
+makepkg -si</code></pre>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="inst-panel-cargo" data-group="install" aria-labelledby="inst-tab-cargo" hidden="until-found">
+              <div class="install-panel-inner">
+                <div class="step-header">
+                  <span>Cargo (install directly from Git)</span>
+                  <button type="button" class="copy-btn" data-copy="cargo install --git https://github.com/Kaushikmak/rust.git synthtui">Copy</button>
+                </div>
+                <pre><code>cargo install --git https://github.com/Kaushikmak/rust.git synthtui</code></pre>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="inst-panel-tar" data-group="install" aria-labelledby="inst-tab-tar" hidden="until-found">
+              <div class="install-panel-inner">
+                <div class="step-header">
+                  <span>Any Linux (prebuilt x86_64 tarball)</span>
+                  <button type="button" class="copy-btn" data-copy="curl -fL https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-v0.1.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz && mkdir -p ~/.local/bin && install -m 755 synthtui ~/.local/bin/synthtui">Copy</button>
+                </div>
+                <pre><code>curl -fL https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-v0.1.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
+mkdir -p ~/.local/bin &amp;&amp; install -m 755 synthtui ~/.local/bin/synthtui</code></pre>
+              </div>
+            </div>
+
+            <div role="tabpanel" id="inst-panel-src" data-group="install" aria-labelledby="inst-tab-src" hidden="until-found">
+              <div class="install-panel-inner">
+                <div class="step-header">
+                  <span>Build from source (Rust Edition 2024)</span>
+                  <button type="button" class="copy-btn" data-copy="git clone https://github.com/Kaushikmak/rust.git && cd rust/TUI/synthTUI && cargo build --release && install -m 755 target/release/synthtui ~/.local/bin/synthtui">Copy</button>
+                </div>
+                <pre><code>git clone https://github.com/Kaushikmak/rust.git
+cd rust/TUI/synthTUI
+cargo build --release
+install -m 755 target/release/synthtui ~/.local/bin/synthtui</code></pre>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <ol class="install-steps stagger-group">
           <li class="install-step">
             <div class="step-header">
-              <span>1. Install Spotify Soloist</span>
+              <span>Step 1 · Install Spotify Soloist (proprietary, separate binary)</span>
               <button type="button" class="copy-btn" data-copy="curl --fail --location -o /tmp/soloist.tar.gz https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz && tar -xzf /tmp/soloist.tar.gz -C /tmp && mkdir -p ~/.local/bin && install -m 755 /tmp/soloist ~/.local/bin/soloist && rm -f /tmp/soloist.tar.gz /tmp/soloist">Copy</button>
             </div>
             <pre><code>curl --fail --location -o /tmp/soloist.tar.gz \
@@ -267,17 +347,20 @@ rm -f /tmp/soloist.tar.gz /tmp/soloist</code></pre>
           </li>
           <li class="install-step">
             <div class="step-header">
-              <span>2. Build &amp; install synthTUI</span>
-              <button type="button" class="copy-btn" data-copy="git clone https://github.com/Kaushikmak/rust.git && cd rust/TUI/synthTUI && cargo build --release && install -m 755 target/release/synthtui ~/.local/bin/synthtui">Copy</button>
+              <span>Step 2 · Create Spotify Developer App &amp; Soloist API Key</span>
             </div>
-            <pre><code>git clone https://github.com/Kaushikmak/rust.git
-cd rust/TUI/synthTUI
-cargo build --release
-install -m 755 target/release/synthtui ~/.local/bin/synthtui</code></pre>
+            <div class="step-prose">
+              <p>
+                Add exact Redirect URI <code>http://127.0.0.1:8888/callback</code> in the
+                <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer noopener">Spotify Developer Dashboard</a>
+                (no Client Secret needed — PKCE), and generate your key at
+                <a href="https://developer.spotify.com/dashboard/soloist" target="_blank" rel="noreferrer noopener">Dashboard → Soloist</a>.
+              </p>
+            </div>
           </li>
           <li class="install-step">
             <div class="step-header">
-              <span>3. Launch &amp; pair once</span>
+              <span>Step 3 · Launch &amp; pair once on LAN</span>
               <button type="button" class="copy-btn" data-copy="synthtui">Copy</button>
             </div>
             <pre><code>synthtui</code></pre>
@@ -285,8 +368,10 @@ install -m 755 target/release/synthtui ~/.local/bin/synthtui</code></pre>
         </ol>
 
         <p class="install-foot">
-          Need the PKCE Redirect URI (<code>http://127.0.0.1:8888/callback</code>), Soloist API key steps, or keybindings?
-          <a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI#readme" target="_blank" rel="noreferrer noopener">Read the full README on GitHub</a>.
+          Browse all release packages &amp; checksums on
+          <a href="https://github.com/Kaushikmak/rust/releases" target="_blank" rel="noreferrer noopener">GitHub Releases</a>
+          or check the
+          <a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI#readme" target="_blank" rel="noreferrer noopener">full README</a>.
         </p>
       </div>
     </section>
@@ -299,9 +384,10 @@ install -m 755 target/release/synthtui ~/.local/bin/synthtui</code></pre>
         <span>synthTUI</span>
       </span>
       <ul class="footer-links">
-        <li><a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI" target="_blank" rel="noreferrer noopener">Source on GitHub</a></li>
+        <li><a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI" target="_blank" rel="noreferrer noopener">GitHub</a></li>
+        <li><a href="https://github.com/Kaushikmak/rust/releases" target="_blank" rel="noreferrer noopener">Releases</a></li>
         <li><a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI#%EF%B8%8F-keybindings" target="_blank" rel="noreferrer noopener">Keybindings</a></li>
-        <li><a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI#-configuration" target="_blank" rel="noreferrer noopener">Configuration</a></li>
+        <li><a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI/LICENSE" target="_blank" rel="noreferrer noopener">MIT License</a></li>
       </ul>
     </div>
   </footer>

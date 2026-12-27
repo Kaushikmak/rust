@@ -12,11 +12,6 @@
   --accent: #1db954;
   --accent-ink: #07140b;
 
-  /* Active theme glow colors (updated smoothly via JS) */
-  --glow-a: rgb(214, 58, 62);
-  --glow-b: rgb(232, 168, 72);
-  --glow-c: rgb(92, 178, 138);
-
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Code", "Fira Code", Menlo, monospace;
 
@@ -33,6 +28,7 @@
 
 html {
   scroll-behavior: smooth;
+  scroll-padding-top: 4.5rem;
   scrollbar-color: #4f5954 #0c0e0d;
 }
 
@@ -43,7 +39,7 @@ body {
   line-height: 1.55;
   color: var(--text);
   background:
-    radial-gradient(ellipse 65% 40% at 50% -6%, color-mix(in oklab, var(--glow-a) 18%, transparent), transparent 72%),
+    radial-gradient(ellipse 65% 38% at 50% -6%, rgb(29 185 84 / 0.14), transparent 72%),
     var(--bg);
   text-align: start;
   overflow-x: clip;
@@ -103,7 +99,7 @@ a {
   margin-inline: auto;
 }
 
-/* Header */
+/* Header with scroll progress hairline */
 .site-header {
   position: sticky;
   top: 0;
@@ -119,6 +115,17 @@ a {
   justify-content: space-between;
   gap: 1rem;
   min-block-size: 3.75rem;
+  transition: min-block-size 0.2s ease;
+}
+
+.scroll-progress {
+  position: absolute;
+  inset: auto 0 -1px 0;
+  block-size: 2px;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(var(--scroll-p, 0));
+  pointer-events: none;
 }
 
 .brand {
@@ -210,7 +217,7 @@ a {
 
 /* Hero */
 .hero {
-  padding-block: clamp(3.5rem, 8vw, 6rem) clamp(2.5rem, 5vw, 4rem);
+  padding-block: clamp(3.5rem, 8vw, 6.25rem) clamp(2.5rem, 5vw, 4rem);
   text-align: center;
 }
 
@@ -238,7 +245,7 @@ a {
 h1 {
   margin: 0 auto 1rem;
   max-inline-size: 16ch;
-  font-size: clamp(2.15rem, 1.35rem + 4vw, 4.2rem);
+  font-size: clamp(2.15rem, 1.35rem + 4vw, 4.25rem);
   font-weight: 700;
   line-height: 1.06;
   letter-spacing: -0.03em;
@@ -281,16 +288,16 @@ h1 {
 
 /* Sections */
 .section {
-  padding-block: clamp(2.75rem, 6vw, 4.5rem);
+  padding-block: clamp(2.75rem, 6vw, 4.75rem);
 }
 
 .section-head {
-  margin-block-end: 1.75rem;
+  margin-block-end: 1.65rem;
 }
 
 .section-head h2 {
   margin: 0 0 0.45rem;
-  font-size: clamp(1.5rem, 1.2rem + 1.4vw, 2.2rem);
+  font-size: clamp(1.5rem, 1.2rem + 1.4vw, 2.25rem);
   font-weight: 680;
   letter-spacing: -0.02em;
   text-wrap: balance;
@@ -298,7 +305,7 @@ h1 {
 
 .section-sub {
   margin: 0;
-  max-inline-size: 60ch;
+  max-inline-size: 62ch;
   color: var(--text-muted);
   text-wrap: pretty;
 }
@@ -310,22 +317,23 @@ h1 {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  margin-block-end: 0.9rem;
+  margin-block-end: 0.85rem;
 }
 
-.theme-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
+.demo-hint {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  color: var(--text-muted);
 }
 
 .pill-btn {
   min-block-size: 2.15rem;
-  padding: 0.35rem 0.85rem;
+  padding: 0.35rem 0.9rem;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
-  color: var(--text-muted);
+  color: var(--text);
   font-family: var(--font-mono);
   font-size: 0.82rem;
   font-weight: 600;
@@ -334,19 +342,11 @@ h1 {
 }
 
 .pill-btn:hover {
-  color: var(--text);
-  border-color: var(--text-muted);
-}
-
-.pill-btn[aria-pressed="true"] {
-  color: var(--text);
   border-color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 18%, var(--surface));
 }
 
 .play-toggle {
   min-inline-size: 4.75rem;
-  color: var(--text);
 }
 
 /* Interactive terminal window */
@@ -382,7 +382,7 @@ h1 {
   gap: 0.75rem;
   padding: 0.6rem 0.9rem;
   border-block-end: 1px solid rgb(255 255 255 / 0.12);
-  background: rgb(12 14 13 / 0.72);
+  background: rgb(12 14 13 / 0.74);
   font-size: 0.78rem;
 }
 
@@ -421,7 +421,7 @@ h1 {
   gap: 0.75rem;
 }
 
-/* Tablist */
+/* Shared Tablist */
 .tablist {
   display: flex;
   overflow-x: auto;
@@ -470,7 +470,7 @@ h1 {
 .panel-inner {
   border: 1px solid rgb(255 255 255 / 0.16);
   border-radius: var(--radius-sm);
-  background: rgb(14 16 15 / 0.68);
+  background: rgb(14 16 15 / 0.72);
   padding: 0.75rem;
 }
 
@@ -539,7 +539,7 @@ h1 {
 
 .track-table tr.track-row.is-active td {
   color: var(--text);
-  background: color-mix(in oklab, var(--accent) 18%, transparent);
+  background: rgb(29 185 84 / 0.16);
 }
 
 .track-table tr.track-row.is-active td:first-child {
@@ -590,7 +590,7 @@ h1 {
   font-weight: 700;
   letter-spacing: 0.05em;
   background: rgb(18 22 20 / 0.88);
-  border: 1px solid color-mix(in oklab, var(--accent) 60%, transparent);
+  border: 1px solid rgb(29 185 84 / 0.55);
 }
 
 /* Devices panel */
@@ -629,7 +629,7 @@ h1 {
 .device-btn[aria-pressed="true"] {
   color: var(--text);
   border-color: var(--accent);
-  background: color-mix(in oklab, var(--accent) 16%, transparent);
+  background: rgb(29 185 84 / 0.16);
 }
 
 .device-meta {
@@ -647,7 +647,7 @@ h1 {
 .now-playing {
   border: 1px solid rgb(255 255 255 / 0.16);
   border-radius: var(--radius-sm);
-  background: rgb(12 14 13 / 0.74);
+  background: rgb(12 14 13 / 0.76);
   padding: 0.7rem 0.85rem;
   display: grid;
   gap: 0.45rem;
@@ -737,12 +737,13 @@ h1 {
   font-size: 0.78rem;
   text-align: start;
   cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
+  transition: border-color 0.2s ease, color 0.2s ease, transform 0.25s ease;
 }
 
 .shot-card:hover {
   border-color: var(--accent);
   color: var(--text);
+  transform: translateY(-2px);
 }
 
 .shot-card img {
@@ -769,6 +770,12 @@ h1 {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   background: var(--surface);
+  transition: border-color 0.2s ease, transform 0.25s ease;
+}
+
+.feature-card:hover {
+  border-color: var(--border);
+  transform: translateY(-2px);
 }
 
 .feature-card h3 {
@@ -784,28 +791,33 @@ h1 {
   text-wrap: pretty;
 }
 
-/* Scroll-driven entry reveal (Progressive Enhancement) */
-@media (prefers-reduced-motion: no-preference) {
-  @supports ((animation-timeline: view()) and (animation-range: entry)) {
-    @keyframes reveal-up {
-      from {
-        opacity: 0;
-        translate: 0 18px;
-      }
-    }
-
-    .feature-card,
-    .install-step {
-      animation: reveal-up auto linear backwards;
-      animation-timeline: view();
-      animation-range: entry 0% entry 65%;
-    }
-  }
+/* Install section */
+.install-wrap {
+  max-inline-size: 56rem;
 }
 
-/* Install */
-.install-wrap {
-  max-inline-size: 52rem;
+.install-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+  margin-block-end: 1.15rem;
+}
+
+.install-tablist {
+  padding-inline: 0.4rem;
+  background: var(--surface-raised);
+  border-block-end: 1px solid var(--border-subtle);
+}
+
+.install-panel-inner pre,
+.install-step pre {
+  margin: 0;
+  padding: 0.9rem 1rem;
+  overflow-x: auto;
+  font-size: 0.82rem;
+  line-height: 1.6;
+  color: #dce6e1;
 }
 
 .install-steps {
@@ -825,14 +837,30 @@ h1 {
 
 .step-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  padding: 0.6rem 0.9rem;
+  padding: 0.65rem 0.95rem;
   border-block-end: 1px solid var(--border-subtle);
   font-family: var(--font-mono);
   font-size: 0.84rem;
   font-weight: 600;
+}
+
+.step-prose {
+  padding: 0.85rem 0.95rem;
+  font-size: 0.9rem;
+  color: var(--text-muted);
+}
+
+.step-prose p {
+  margin: 0;
+}
+
+.step-prose a {
+  color: var(--accent);
+  text-underline-offset: 3px;
 }
 
 .copy-btn {
@@ -845,19 +873,11 @@ h1 {
   font-family: var(--font-mono);
   font-size: 0.78rem;
   cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
 }
 
 .copy-btn:hover {
   border-color: var(--accent);
-}
-
-.install-step pre {
-  margin: 0;
-  padding: 0.85rem 0.95rem;
-  overflow-x: auto;
-  font-size: 0.82rem;
-  line-height: 1.6;
-  color: #dce6e1;
 }
 
 .install-foot {
@@ -947,6 +967,115 @@ h1 {
   color: var(--text-muted);
 }
 
+/* Scroll-driven flow animations (hero stays crisp & visible immediately at load) */
+@media (prefers-reduced-motion: no-preference) {
+  @supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
+    @keyframes progress-grow {
+      from { transform: scaleX(0); }
+      to { transform: scaleX(1); }
+    }
+
+    @keyframes header-compact {
+      to { min-block-size: 3.15rem; }
+    }
+
+    @keyframes hero-drift {
+      from {
+        opacity: 1;
+        translate: 0 0;
+      }
+      to {
+        opacity: 0.4;
+        translate: 0 -24px;
+      }
+    }
+
+    .scroll-progress {
+      animation: progress-grow auto linear both;
+      animation-timeline: scroll(block root);
+    }
+
+    .header-inner {
+      animation: header-compact auto linear both;
+      animation-timeline: scroll(block root);
+      animation-range: 0px 140px;
+    }
+
+    .hero-inner {
+      animation: hero-drift auto linear both;
+      animation-timeline: scroll(block root);
+      animation-range: 60px 560px;
+    }
+  }
+
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    @keyframes stage-lift {
+      from {
+        opacity: 0.25;
+        transform: translateY(34px) scale(0.96);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    @keyframes reveal-flow {
+      from {
+        opacity: 0;
+        transform: translateY(26px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    .scroll-stage {
+      animation: stage-lift auto linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 85%;
+    }
+
+    .reveal-block,
+    .stagger-group > * {
+      animation: reveal-flow auto linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 70%;
+    }
+
+    @supports (animation-range: entry calc(sibling-index() * 5%) entry 75%) {
+      .stagger-group > * {
+        animation-range: entry calc((sibling-index() - 1) * 5%) entry calc(60% + (sibling-index() - 1) * 6%);
+      }
+    }
+  }
+}
+
+/* Fallback class added by JS only when scroll-driven animations lack support */
+.reveal-pending {
+  opacity: 0;
+  transform: translateY(22px);
+  transition: opacity 0.55s cubic-bezier(0.22, 1, 0.36, 1), transform 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.reveal-pending.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .reveal-pending {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+}
+
 @media (max-width: 780px) {
   .terminal-grid {
     grid-template-columns: 1fr;
@@ -979,8 +1108,9 @@ h1 {
 @media (forced-colors: active) {
   .feature-card,
   .install-step,
+  .install-box,
   .terminal-window,
-  .pill-btn[aria-pressed="true"] {
+  .device-btn[aria-pressed="true"] {
     border-color: CanvasText;
   }
 }
