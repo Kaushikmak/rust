@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="synthTUI — A fast, keyboard-first Rust Spotify TUI with official Soloist lossless playback, Spotify Connect cross-device sync, PipeWire FFT visuals, and smart synced lyrics.">
+  <meta name="theme-color" content="#0d0f0e">
+  <title>synthTUI — Spotify, rebuilt for the terminal</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="synthTUI home">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>synthTUI</span>
+      </a>
+      <nav aria-label="Primary">
+        <ul class="nav-list">
+          <li><a href="#demo">Demo</a></li>
+          <li><a href="#features">Features</a></li>
+          <li><a href="#install">Install</a></li>
+        </ul>
+      </nav>
+      <a
+        class="btn btn-ghost header-gh"
+        href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI"
+        target="_blank"
+        rel="noreferrer noopener"
+      >
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <section id="top" class="hero">
+      <div class="container">
+        <p class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span>Rust TUI · Linux x86_64 · PipeWire</span>
+        </p>
+        <h1>Spotify, rebuilt for the terminal.</h1>
+        <p class="hero-copy">
+          Official Soloist lossless playback, real-time PipeWire FFT visuals, Spotify Connect
+          cross-device sync, and spotlight synced lyrics in a single 6.6&nbsp;MB binary.
+        </p>
+        <div class="hero-actions">
+          <a
+            class="btn btn-primary"
+            href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI"
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+            </svg>
+            <span>View on GitHub</span>
+          </a>
+          <a class="btn btn-secondary" href="#demo">Try live preview</a>
+        </div>
+        <ul class="spec-strip" aria-label="Key technical highlights">
+          <li><strong>Rust 2024</strong> edition</li>
+          <li><strong>6.6 MB</strong> release binary</li>
+          <li><strong>Soloist 2.1.1.11</strong> lossless engine</li>
+          <li><strong>27</strong> passing unit tests</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="demo" class="section demo-section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Interactive preview</h2>
+          <p class="section-sub">
+            Switch views, transfer playback between devices, or cycle the 4 visualizer themes with
+            <kbd>Ctrl+←</kbd> / <kbd>Ctrl+→</kbd>.
+          </p>
+        </div>
+
+        <div class="demo-controls">
+          <div class="theme-group" role="group" aria-label="Visualizer theme">
+            <button type="button" class="pill-btn" data-theme="cover" aria-pressed="true">Cover Art</button>
+            <button type="button" class="pill-btn" data-theme="aurora" aria-pressed="false">Aurora</button>
+            <button type="button" class="pill-btn" data-theme="cyberpunk" aria-pressed="false">Cyberpunk</button>
+            <button type="button" class="pill-btn" data-theme="off" aria-pressed="false">Off</button>
+          </div>
+          <button type="button" class="pill-btn play-toggle" id="play-toggle">Pause</button>
+        </div>
+
+        <div class="terminal-window" data-theme="cover">
+          <canvas id="fft-canvas" class="fft-canvas" aria-hidden="true"></canvas>
+
+          <div class="terminal-chrome">
+            <span class="traffic" aria-hidden="true">
+              <span class="dot red"></span>
+              <span class="dot yellow"></span>
+              <span class="dot green"></span>
+            </span>
+            <span class="chrome-title" id="chrome-title">synthtui — Cover Art Theme · Local PipeWire FFT</span>
+            <span class="chrome-meta" id="chrome-meta">LOSSLESS 24-BIT</span>
+          </div>
+
+          <div class="terminal-body">
+            <div class="tablist" role="tablist" aria-label="synthTUI views">
+              <button type="button" role="tab" id="tab-tracks" aria-selected="true" tabindex="0">1 Tracks</button>
+              <button type="button" role="tab" id="tab-lyrics" aria-selected="false" tabindex="-1">3 Lyrics</button>
+              <button type="button" role="tab" id="tab-devices" aria-selected="false" tabindex="-1">5 Devices</button>
+            </div>
+
+            <div class="terminal-grid">
+              <aside class="sidebar" aria-label="Playlists">
+                <p class="pane-label">Library</p>
+                <ul class="playlist-list">
+                  <li class="is-selected">▸ ♥ Liked Songs</li>
+                  <li>Late Night Drive</li>
+                  <li>Synthwave Classics</li>
+                  <li>Deep Focus Coding</li>
+                  <li>After Hours Mix</li>
+                  <li>Hindi 2000s Gold</li>
+                </ul>
+              </aside>
+
+              <div class="panels-cell">
+                <div role="tabpanel" id="panel-tracks" aria-labelledby="tab-tracks">
+                  <div class="panel-inner">
+                    <p class="pane-label">♥ Liked Songs</p>
+                    <table class="track-table">
+                      <caption class="visually-hidden">Interactive preview playlist</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">#</th>
+                          <th scope="col">Title</th>
+                          <th scope="col" class="col-artist">Artist</th>
+                          <th scope="col" class="col-time">Time</th>
+                        </tr>
+                      </thead>
+                      <tbody id="track-rows"></tbody>
+                    </table>
+                  </div>
+                </div>
+
+                <div role="tabpanel" id="panel-lyrics" aria-labelledby="tab-lyrics" hidden="until-found">
+                  <div class="panel-inner lyrics-panel">
+                    <p class="pane-label">Synced Lyrics · LRCLIB</p>
+                    <div class="lyrics-lines" id="lyrics-lines"></div>
+                  </div>
+                </div>
+
+                <div role="tabpanel" id="panel-devices" aria-labelledby="tab-devices" hidden="until-found">
+                  <div class="panel-inner">
+                    <p class="pane-label">Devices (Spotify Connect &amp; Local PipeWire)</p>
+                    <ul class="device-list" id="device-list"></ul>
+                    <p class="device-hint">
+                      Click a device to simulate seamless handoff. Android devices with
+                      <code>supports_volume: false</code> lock volume to <code>VOL ---</code>.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="now-playing">
+              <div class="np-top">
+                <span class="np-track">
+                  <span class="np-glyph" id="np-glyph" aria-hidden="true">▸</span>
+                  <strong id="np-title">Blinding Lights</strong>
+                  <span class="np-sep">—</span>
+                  <span id="np-artist">The Weeknd</span>
+                </span>
+                <span class="np-badges">
+                  <span class="badge-mode" id="np-device-badge">LOSSLESS 24-BIT</span>
+                  <span id="np-vol">VOL 82%</span>
+                </span>
+              </div>
+              <div class="np-progress-row">
+                <div class="progress-track" aria-hidden="true">
+                  <div class="progress-fill" id="progress-fill"></div>
+                </div>
+                <span class="np-time" id="np-time">01:28 / 03:20</span>
+              </div>
+              <div class="np-status">
+                <span id="np-status-text">Visualizer theme: Cover Art · Real-time PipeWire FFT active</span>
+                <span class="np-keys">Ctrl+←/→:Theme · 1/3/5:Views</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="shots-row" aria-label="Actual synthTUI screenshots">
+          <button type="button" class="shot-card" data-shot="../assets/tracks-blinding-lights.png" data-caption="Cover Art theme · Local lossless playback & PipeWire FFT">
+            <img src="../assets/tracks-blinding-lights.png" alt="synthTUI Tracks view using the Cover Art k-means visualizer theme" width="1280" height="720" loading="lazy">
+            <span>Cover Art · Tracks</span>
+          </button>
+          <button type="button" class="shot-card" data-shot="../assets/lyrics-blinding-lights.png" data-caption="Aurora theme · Spotlight synced lyrics via LRCLIB">
+            <img src="../assets/lyrics-blinding-lights.png" alt="synthTUI Lyrics view using the Aurora theme and spotlight active line" width="1280" height="720" loading="lazy">
+            <span>Aurora · Synced Lyrics</span>
+          </button>
+          <button type="button" class="shot-card" data-shot="../assets/devices-connect.png" data-caption="Cyberpunk theme · Live remote sync to Nothing Phone (1)">
+            <img src="../assets/devices-connect.png" alt="synthTUI Devices view synced to Nothing Phone via Spotify Connect with Cyberpunk theme" width="1280" height="720" loading="lazy">
+            <span>Cyberpunk · Connect Sync</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section">
+      <div class="container">
+        <div class="section-head">
+          <h2>Built minimal. Engineered deep.</h2>
+          <p class="section-sub">Everything needed to live inside your terminal without losing Spotify Connect.</p>
+        </div>
+
+        <ul class="feature-grid">
+          <li class="feature-card">
+            <h3>Cross-device Connect sync</h3>
+            <p>Polls playback every 2.5s with RTT/2 compensation and a 350ms drift deadband. Transfers back to local Soloist over WebSocket and recovers cleanly from 404 device drops.</p>
+          </li>
+          <li class="feature-card">
+            <h3>Official Soloist engine</h3>
+            <p>Lossless-capable 24-bit local playback through Spotify's official headless player — works on new Premium accounts where <code>librespot</code> is blocked.</p>
+          </li>
+          <li class="feature-card">
+            <h3>Real PipeWire FFT visuals</h3>
+            <p>Zero-dependency radix-2 FFT (22.05&nbsp;kHz, 1024-pt Hann window, 32 log bands) tapping PipeWire monitors directly. Switches to a calm ambient wave for remote audio.</p>
+          </li>
+          <li class="feature-card">
+            <h3>4 switchable themes</h3>
+            <p>Deterministic k-means (<em>k</em>=6) palette extraction from album covers, plus Aurora, Cyberpunk, and clean Off mode — cross-faded smoothly with <code>Ctrl+←</code> / <code>Ctrl+→</code>.</p>
+          </li>
+          <li class="feature-card">
+            <h3>Smart synced lyrics</h3>
+            <p>Ranks LRCLIB candidates by exact sub-second duration and version tags, with multilingual script safety and automatic terminal clearing to prevent combining-mark ghosts.</p>
+          </li>
+          <li class="feature-card">
+            <h3>Keyboard-first &amp; tiny</h3>
+            <p>Paginates up to 5,000 tracks per list, adapts from <code>36×12</code> panes to ultrawide displays, and compiles with zero C audio headers required.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <div class="container install-wrap">
+        <div class="section-head">
+          <h2>Install in three commands</h2>
+          <p class="section-sub">Requires Linux x86_64 with PipeWire, Rust (Edition 2024), and Spotify Premium.</p>
+        </div>
+
+        <ol class="install-steps">
+          <li class="install-step">
+            <div class="step-header">
+              <span>1. Install Spotify Soloist</span>
+              <button type="button" class="copy-btn" data-copy="curl --fail --location -o /tmp/soloist.tar.gz https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz && tar -xzf /tmp/soloist.tar.gz -C /tmp && mkdir -p ~/.local/bin && install -m 755 /tmp/soloist ~/.local/bin/soloist && rm -f /tmp/soloist.tar.gz /tmp/soloist">Copy</button>
+            </div>
+            <pre><code>curl --fail --location -o /tmp/soloist.tar.gz \
+  https://soloist-builds.spotifycdn.com/soloist_release_x86_64.tar.gz
+tar -xzf /tmp/soloist.tar.gz -C /tmp &amp;&amp; mkdir -p ~/.local/bin
+install -m 755 /tmp/soloist ~/.local/bin/soloist
+rm -f /tmp/soloist.tar.gz /tmp/soloist</code></pre>
+          </li>
+          <li class="install-step">
+            <div class="step-header">
+              <span>2. Build &amp; install synthTUI</span>
+              <button type="button" class="copy-btn" data-copy="git clone https://github.com/Kaushikmak/rust.git && cd rust/TUI/synthTUI && cargo build --release && install -m 755 target/release/synthtui ~/.local/bin/synthtui">Copy</button>
+            </div>
+            <pre><code>git clone https://github.com/Kaushikmak/rust.git
+cd rust/TUI/synthTUI
+cargo build --release
+install -m 755 target/release/synthtui ~/.local/bin/synthtui</code></pre>
+          </li>
+          <li class="install-step">
+            <div class="step-header">
+              <span>3. Launch &amp; pair once</span>
+              <button type="button" class="copy-btn" data-copy="synthtui">Copy</button>
+            </div>
+            <pre><code>synthtui</code></pre>
+          </li>
+        </ol>
+
+        <p class="install-foot">
+          Need the PKCE Redirect URI (<code>http://127.0.0.1:8888/callback</code>), Soloist API key steps, or keybindings?
+          <a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI#readme" target="_blank" rel="noreferrer noopener">Read the full README on GitHub</a>.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>synthTUI</span>
+      </span>
+      <ul class="footer-links">
+        <li><a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI" target="_blank" rel="noreferrer noopener">Source on GitHub</a></li>
+        <li><a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI#%EF%B8%8F-keybindings" target="_blank" rel="noreferrer noopener">Keybindings</a></li>
+        <li><a href="https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI#-configuration" target="_blank" rel="noreferrer noopener">Configuration</a></li>
+      </ul>
+    </div>
+  </footer>
+
+  <dialog id="lightbox" class="lightbox" aria-labelledby="lightbox-caption">
+    <div class="lightbox-inner">
+      <img id="lightbox-img" src="" alt="">
+      <div class="lightbox-bar">
+        <p id="lightbox-caption"></p>
+        <button type="button" class="btn btn-secondary" id="lightbox-close">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+  <script src="app.js"></script>
+</body>
+</html>
