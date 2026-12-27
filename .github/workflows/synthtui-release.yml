@@ -1,0 +1,119 @@
+name: synthTUI Build & Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'TUI/synthTUI/**'
+      - '.github/workflows/synthtui-release.yml'
+    tags:
+      - 'synthtui-v*'
+  pull_request:
+    paths:
+      - 'TUI/synthTUI/**'
+      - '.github/workflows/synthtui-release.yml'
+  workflow_dispatch:
+
+env:
+  CRATE_DIR: TUI/synthTUI
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Test (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ${{ env.CRATE_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.CRATE_DIR }}
+
+      - name: Run unit tests
+        run: cargo test --locked
+
+  package:
+    name: Package Linux x86_64
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/synthtui-v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: ${{ env.CRATE_DIR }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libssl-dev pkg-config dpkg
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ${{ env.CRATE_DIR }}
+
+      - name: Install packaging tools
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb,cargo-generate-rpm
+
+      - name: Resolve version & verify tag
+        id: meta
+        run: |
+          CARGO_VER=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          if [[ "${GITHUB_REF}" == refs/tags/synthtui-v* ]]; then
+            TAG_VER="${GITHUB_REF_NAME#synthtui-v}"
+            if [[ "${TAG_VER}" != "${CARGO_VER}" ]]; then
+              echo "::error::Tag version (${TAG_VER}) does not match Cargo.toml version (${CARGO_VER})"
+              exit 1
+            fi
+          fi
+          echo "version=${CARGO_VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=synthtui-v${CARGO_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Build tarball, .deb, .rpm, and checksums
+        run: |
+          mkdir -p dist
+          VERSION="${{ steps.meta.outputs.version }}"
+          strip --strip-unneeded target/release/synthtui || true
+
+          TAR_NAME="synthtui-v${VERSION}-x86_64-unknown-linux-gnu.tar.gz"
+          tar -czf "dist/${TAR_NAME}" -C target/release synthtui -C ../.. README.md LICENSE
+
+          cargo deb --no-build --no-strip -o dist/
+          cargo generate-rpm -o "dist/synthtui-${VERSION}-1.x86_64.rpm"
+
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthtui-linux-x86_64
+          path: ${{ env.CRATE_DIR }}/dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/synthtui-v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: synthTUI v${{ steps.meta.outputs.version }}
+          generate_release_notes: true
+          files: ${{ env.CRATE_DIR }}/dist/*

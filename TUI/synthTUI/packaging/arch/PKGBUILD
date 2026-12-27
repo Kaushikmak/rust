@@ -1,0 +1,21 @@
+# Maintainer: kaushikmak <kaushikmak35@gmail.com>
+pkgname=synthtui
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Keyboard-first Rust Spotify TUI with Spotify Connect sync, Soloist playback, PipeWire FFT visuals, and synced lyrics'
+arch=('x86_64')
+url='https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI'
+license=('MIT')
+depends=('openssl' 'gcc-libs' 'glibc' 'zlib' 'zstd' 'ca-certificates')
+optdepends=('pipewire: real-time FFT visualizer via pw-record')
+provides=('synthtui')
+conflicts=('synthtui')
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/Kaushikmak/rust/releases/download/${pkgname}-v${pkgver}/${pkgname}-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz")
+# Replace 'SKIP' with the hash from SHA256SUMS.txt on each release before submitting to AUR.
+sha256sums=('SKIP')
+
+package() {
+  install -Dm755 "${srcdir}/synthtui" "${pkgdir}/usr/bin/synthtui"
+  install -Dm644 "${srcdir}/README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+  install -Dm644 "${srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

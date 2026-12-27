@@ -77,6 +77,36 @@ Fast, keyboard-first Rust TUI with **true Spotify Connect cross-device sync**, o
 
 ## 🚀 Installation
 
+### Option A — Package Manager / Prebuilt Release (Linux `x86_64`)
+
+Prebuilt packages are attached to every [GitHub Release](https://github.com/Kaushikmak/rust/releases) (`synthtui-v*`):
+
+- **Debian / Ubuntu (`.deb`):**
+  ```bash
+  sudo apt install ./synthtui_*_amd64.deb
+  ```
+- **Fedora / RHEL (`.rpm`):**
+  ```bash
+  sudo dnf install ./synthtui-*.x86_64.rpm
+  ```
+- **Arch Linux (`PKGBUILD`):**
+  ```bash
+  cd packaging/arch && makepkg -si
+  ```
+- **Any Linux (`.tar.gz`):**
+  ```bash
+  tar -xzf synthtui-v*-x86_64-unknown-linux-gnu.tar.gz
+  install -m 755 synthtui ~/.local/bin/synthtui
+  ```
+- **Cargo (from Git):**
+  ```bash
+  cargo install --git https://github.com/Kaushikmak/rust.git synthtui
+  ```
+
+> **Note:** Spotify Soloist is proprietary and not bundled inside packages. You still need **Step 1** below to install `~/.local/bin/soloist`.
+
+### Option B — Build from Source
+
 ### Prerequisites
 
 - **Linux (`x86_64`)** with **PipeWire** (`pw-record` / `pw-dump` — default on Ubuntu 24.04/26.04, Fedora, Arch)

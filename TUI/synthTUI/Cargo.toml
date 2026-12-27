@@ -2,6 +2,46 @@
 name = "synthtui"
 version = "0.1.0"
 edition = "2024"
+authors = ["kaushikmak <kaushikmak35@gmail.com>"]
+license = "MIT"
+description = "Keyboard-first Rust Spotify TUI with Spotify Connect sync, Soloist playback, PipeWire FFT visuals, and synced lyrics"
+homepage = "https://github.com/Kaushikmak/rust/tree/main/TUI/synthTUI"
+repository = "https://github.com/Kaushikmak/rust"
+readme = "README.md"
+keywords = ["spotify", "tui", "music", "pipewire", "terminal"]
+categories = ["command-line-utilities", "multimedia::audio"]
+exclude = ["assets/*", "web/*", "packaging/*"]
+
+[package.metadata.deb]
+maintainer = "kaushikmak <kaushikmak35@gmail.com>"
+copyright = "2026, kaushikmak <kaushikmak35@gmail.com>"
+license-file = ["LICENSE", "0"]
+depends = "$auto, ca-certificates"
+recommends = "pipewire-bin"
+section = "sound"
+priority = "optional"
+extended-description = """\
+A fast, keyboard-first Spotify terminal client written in Rust with \
+cross-device Spotify Connect sync, real-time PipeWire FFT visualizer themes, \
+and LRCLIB synced lyrics. Note: the proprietary Spotify Soloist player \
+binary must be installed separately (synthtui prints setup instructions on \
+first run if missing)."""
+assets = [
+    ["target/release/synthtui", "usr/bin/", "755"],
+    ["README.md", "usr/share/doc/synthtui/README.md", "644"],
+    ["LICENSE", "usr/share/doc/synthtui/copyright", "644"],
+]
+
+[package.metadata.generate-rpm]
+auto-req = "builtin"
+assets = [
+    { source = "target/release/synthtui", dest = "/usr/bin/synthtui", mode = "755" },
+    { source = "README.md", dest = "/usr/share/doc/synthtui/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/synthtui/LICENSE", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+ca-certificates = "*"
 
 [dependencies]
 anyhow = "1"
