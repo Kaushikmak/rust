@@ -4,7 +4,7 @@
 
 **Your Spotify ecosystem, reimagined for the terminal.**
 
-Fast, keyboard-first Rust TUI with **true Spotify Connect cross-device sync**, official **Spotify Soloist** lossless local playback, **real-time PipeWire FFT visuals**, and **smart synced lyrics** — all in a single 6.5 MB binary.
+Fast, keyboard-first Rust TUI with **true Spotify Connect cross-device sync**, official **Spotify Soloist** lossless local playback, **real-time PipeWire FFT visuals**, and **smart synced lyrics** — all in a single 6.6 MB binary.
 
 <p>
   <img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024%20edition-DEA584?style=flat-square&logo=rust&logoColor=white" />
@@ -12,10 +12,13 @@ Fast, keyboard-first Rust TUI with **true Spotify Connect cross-device sync**, o
   <img alt="Spotify Soloist" src="https://img.shields.io/badge/Engine-Soloist%202.1.1.11-1DB954?style=flat-square" />
   <img alt="PipeWire FFT" src="https://img.shields.io/badge/Visualizer-PipeWire%20FFT-4B9CD3?style=flat-square" />
   <img alt="Linux x86_64" src="https://img.shields.io/badge/Platform-Linux%20x86__64-24292F?style=flat-square&logo=linux&logoColor=white" />
-  <img alt="Unit Tests" src="https://img.shields.io/badge/Tests-22%20passing-1DB954?style=flat-square" />
+  <img alt="Unit Tests" src="https://img.shields.io/badge/Tests-27%20passing-1DB954?style=flat-square" />
+  <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" />
 </p>
 
 <p>
+  <a href="https://synthtui-web-production.up.railway.app/"><strong>Live Website</strong></a> •
+  <a href="https://github.com/Kaushikmak/rust/releases">Releases</a> •
   <a href="#-remote-device-sync">Remote Sync</a> •
   <a href="#-screenshots">Screenshots</a> •
   <a href="#-features">Features</a> •
@@ -50,7 +53,7 @@ Fast, keyboard-first Rust TUI with **true Spotify Connect cross-device sync**, o
 | Capability | How synthTUI handles it |
 |---|---|
 | **Automatic live mirroring** | Polls `GET /v1/me/player` every `2.5s` with RTT/2 compensation and a `350ms` drift deadband — zero backward/forward progress jitter. |
-| **Full remote control** | `Space`, `n`/`p`, `[`/`]`, `s`, `r`, and `Enter` automatically route to the active remote device (phone, desktop, web player, speaker). |
+| **Full remote control** | `Space`, `n`/`p`, `[`/`]`, `s`, `r`, and `Enter` target the active remote `device_id` directly and auto-resync playback state on `404` device drops or handoff races. |
 | **Seamless device handoff** | Open **`5 Devices`** and press `Enter` on any Spotify Connect device to transfer playback. Picking **`synthTUI`** activates the local **Soloist** engine directly over WebSocket (`activate` + track/position load), avoiding Spotify Connect's HTTP 500 bug on Soloist IDs. |
 | **Smart volume locking** | Detects devices with `supports_volume: false` (such as Android phones), displays a clean `VOL ---` indicator instead of throwing `403 VOLUME_CONTROL_DISALLOW`. |
 | **Synced lyrics & visuals remotely** | Mirrors track changes into **LRCLIB** lyrics and shows a calm, palette-matched ambient wave while audio plays on a remote device (no fake FFT bars). |
@@ -83,20 +86,24 @@ Prebuilt packages are attached to every [GitHub Release](https://github.com/Kaus
 
 - **Debian / Ubuntu (`.deb`):**
   ```bash
-  sudo apt install ./synthtui_*_amd64.deb
+  curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui_0.1.0-1_amd64.deb
+  sudo apt install ./synthtui_0.1.0-1_amd64.deb
   ```
 - **Fedora / RHEL (`.rpm`):**
   ```bash
-  sudo dnf install ./synthtui-*.x86_64.rpm
+  curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-0.1.0-1.x86_64.rpm
+  sudo dnf install ./synthtui-0.1.0-1.x86_64.rpm
   ```
 - **Arch Linux (`PKGBUILD`):**
   ```bash
-  cd packaging/arch && makepkg -si
+  git clone https://github.com/Kaushikmak/rust.git
+  cd rust/TUI/synthTUI/packaging/arch
+  makepkg -si
   ```
 - **Any Linux (`.tar.gz`):**
   ```bash
-  tar -xzf synthtui-v*-x86_64-unknown-linux-gnu.tar.gz
-  install -m 755 synthtui ~/.local/bin/synthtui
+  curl -fL https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-v0.1.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
+  mkdir -p ~/.local/bin && install -m 755 synthtui ~/.local/bin/synthtui
   ```
 - **Cargo (from Git):**
   ```bash
@@ -107,7 +114,7 @@ Prebuilt packages are attached to every [GitHub Release](https://github.com/Kaus
 
 ### Option B — Build from Source
 
-### Prerequisites
+#### Prerequisites
 
 - **Linux (`x86_64`)** with **PipeWire** (`pw-record` / `pw-dump` — default on Ubuntu 24.04/26.04, Fedora, Arch)
 - **Spotify Premium** account (required for Soloist API key and 2026 Development Mode Web API)
@@ -144,7 +151,8 @@ rm -f /tmp/soloist.tar.gz /tmp/soloist
 ### Step 4 — Build & Install `synthtui`
 
 ```bash
-cd /home/tastytaco/build/rust/TUI/synthTUI
+git clone https://github.com/Kaushikmak/rust.git
+cd rust/TUI/synthTUI
 cargo build --release
 install -m 755 target/release/synthtui ~/.local/bin/synthtui
 ```
@@ -221,9 +229,20 @@ On first launch, `synthtui` walks you through 3 one-time steps (all cached local
 
 ---
 
-## 🧪 Development
+## 🧪 Development & Releases
 
 ```bash
-cargo test              # 22 unit tests (FFT, k-means palette, LRCLIB ranking, Connect parser, UI layout)
-cargo build --release   # Optimized binary (~6.5 MB, zero warnings)
+cargo test              # 27 unit tests (FFT, k-means palette, LRCLIB ranking, Connect parser & 404 recovery, UI layout)
+cargo build --release   # Optimized binary (~6.6 MB, zero warnings)
 ```
+
+Pushing a tag matching `synthtui-v*` (matching `Cargo.toml`'s version) triggers [`.github/workflows/synthtui-release.yml`](../../.github/workflows/synthtui-release.yml) to build and publish `.tar.gz`, `.deb`, `.rpm`, and `SHA256SUMS.txt` on GitHub Releases:
+
+```bash
+git tag synthtui-v0.1.0
+git push origin synthtui-v0.1.0
+```
+
+## 📄 License
+
+[MIT](LICENSE) © 2026 kaushikmak
