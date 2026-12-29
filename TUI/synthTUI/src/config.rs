@@ -85,6 +85,10 @@ impl Config {
         Self::cache_dir().join("soloist")
     }
 
+    pub fn lyrics_cache_dir() -> PathBuf {
+        Self::cache_dir().join("lyrics")
+    }
+
     pub fn load() -> Self {
         let path = Self::config_path();
         if let Ok(raw) = fs::read_to_string(&path) {

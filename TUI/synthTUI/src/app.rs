@@ -1,7 +1,7 @@
 use crate::{
     audio::{AudioDevice, list_audio_devices},
     config::Config,
-    lyrics::{LyricsState, fetch_lyrics},
+    lyrics::{LyricsState, fetch_lyrics, load_cached_lyrics, save_cached_lyrics},
     palette::{AURORA_PALETTE, Palette, VisualizerTheme, fetch_cover_palette},
     player::{PlaybackQueue, PlayerEngine, PlayerEvent, RepeatMode},
     spotify::{
@@ -70,6 +70,8 @@ pub struct App {
     pub tracks_title: String,
     pub tracks: Vec<Track>,
     pub track_idx: usize,
+    pub tracks_filter: String,
+    pub editing_filter: bool,
 
     // Search view
     pub search_input: String,
@@ -165,6 +167,8 @@ impl App {
             tracks_title: "Library".to_string(),
             tracks: Vec::new(),
             track_idx: 0,
+            tracks_filter: String::new(),
+            editing_filter: false,
             search_input: String::new(),
             editing_search: false,
             search_tab: SearchTab::Tracks,
@@ -264,6 +268,15 @@ impl App {
         self.connect_devices.len() + self.devices.len()
     }
 
+    pub fn filtered_track_indices(&self) -> Vec<usize> {
+        filter_track_indices(&self.tracks, &self.tracks_filter)
+    }
+
+    fn clamp_track_idx(&mut self) {
+        let len = self.filtered_track_indices().len();
+        self.track_idx = self.track_idx.min(len.saturating_sub(1));
+    }
+
     pub fn live_position_ms(&self) -> u64 {
         let base = self.position_ms;
         let extra = if self.is_playing {
@@ -301,6 +314,8 @@ impl App {
                 self.tracks_title = title;
                 let count = tracks.len();
                 self.tracks = tracks;
+                self.tracks_filter.clear();
+                self.editing_filter = false;
                 self.track_idx = 0;
                 self.view = View::Tracks;
                 self.set_status(format!("Loaded {count} tracks"));
@@ -546,12 +561,22 @@ impl App {
             self.lyrics_scroll = 0;
             return;
         }
+        if let Some(disk_cached) = load_cached_lyrics(&track.id) {
+            self.lyrics_cache
+                .insert(track.id.clone(), disk_cached.clone());
+            self.lyrics = disk_cached;
+            self.lyrics_scroll = 0;
+            return;
+        }
         self.lyrics = LyricsState::Loading(track.title.clone());
         let track_clone = track.clone();
         let tx = self.msg_tx.clone();
         tokio::spawn(async move {
             let state = match fetch_lyrics(&track_clone).await {
-                Ok(s) => s,
+                Ok(s) => {
+                    save_cached_lyrics(&track_clone.id, &s);
+                    s
+                }
                 Err(e) => LyricsState::NotFound(format!("Lyrics error: {e}")),
             };
             let _ = tx.send(AppMessage::LyricsLoaded {
@@ -665,6 +690,11 @@ impl App {
             return;
         }
 
+        if self.editing_filter {
+            self.handle_filter_input_key(key);
+            return;
+        }
+
         match key.code {
             KeyCode::Char('q') => {
                 self.player.stop();
@@ -714,6 +744,15 @@ impl App {
                 self.view = View::Search;
                 self.focus = Focus::Main;
                 self.editing_search = true;
+            }
+            KeyCode::Char('f') if self.view == View::Tracks => {
+                self.focus = Focus::Main;
+                self.editing_filter = true;
+            }
+            KeyCode::Esc if self.view == View::Tracks && !self.tracks_filter.is_empty() => {
+                self.tracks_filter.clear();
+                self.track_idx = 0;
+                self.set_status("Filter cleared");
             }
             KeyCode::Char(' ') => self.toggle_play_pause(),
             KeyCode::Char('n') | KeyCode::Char('>') => {
@@ -845,6 +884,29 @@ impl App {
         }
     }
 
+    fn handle_filter_input_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Esc => {
+                self.tracks_filter.clear();
+                self.editing_filter = false;
+                self.track_idx = 0;
+            }
+            KeyCode::Enter => {
+                self.editing_filter = false;
+                self.clamp_track_idx();
+            }
+            KeyCode::Backspace => {
+                self.tracks_filter.pop();
+                self.clamp_track_idx();
+            }
+            KeyCode::Char(c) => {
+                self.tracks_filter.push(c);
+                self.clamp_track_idx();
+            }
+            _ => {}
+        }
+    }
+
     fn toggle_play_pause(&mut self) {
         if let Some(device_id) = self.remote_device_id() {
             let spotify = self.spotify.clone();
@@ -872,8 +934,13 @@ impl App {
             return;
         }
         if self.queue.current_track().is_none() {
-            if !self.tracks.is_empty() {
-                if let Some(t) = self.queue.set_context_and_play(self.tracks.clone(), self.track_idx) {
+            let filtered: Vec<Track> = self
+                .filtered_track_indices()
+                .into_iter()
+                .map(|i| self.tracks[i].clone())
+                .collect();
+            if !filtered.is_empty() {
+                if let Some(t) = self.queue.set_context_and_play(filtered, self.track_idx) {
                     self.start_track(&t);
                 }
             }
@@ -953,7 +1020,8 @@ impl App {
             }
             Focus::Main => match self.view {
                 View::Tracks => {
-                    self.track_idx = shift_idx(self.track_idx, delta, self.tracks.len());
+                    let len = self.filtered_track_indices().len();
+                    self.track_idx = shift_idx(self.track_idx, delta, len);
                 }
                 View::Search => {
                     let len = match self.search_tab {
@@ -1012,10 +1080,12 @@ impl App {
             }
             Focus::Main => match self.view {
                 View::Tracks => {
-                    if let Some(track) = self
-                        .queue
-                        .set_context_and_play(self.tracks.clone(), self.track_idx)
-                    {
+                    let filtered: Vec<Track> = self
+                        .filtered_track_indices()
+                        .into_iter()
+                        .map(|i| self.tracks[i].clone())
+                        .collect();
+                    if let Some(track) = self.queue.set_context_and_play(filtered, self.track_idx) {
                         self.start_track(&track);
                     }
                 }
@@ -1162,7 +1232,11 @@ impl App {
             return;
         }
         let maybe_track = match self.view {
-            View::Tracks => self.tracks.get(self.track_idx).cloned(),
+            View::Tracks => self
+                .filtered_track_indices()
+                .get(self.track_idx)
+                .and_then(|&i| self.tracks.get(i))
+                .cloned(),
             View::Search if self.search_tab == SearchTab::Tracks => {
                 self.search_results.tracks.get(self.search_idx).cloned()
             }
@@ -1183,7 +1257,11 @@ impl App {
 
     fn like_current_or_selected(&mut self) {
         let track = match (self.focus, self.view) {
-            (Focus::Main, View::Tracks) => self.tracks.get(self.track_idx).cloned(),
+            (Focus::Main, View::Tracks) => self
+                .filtered_track_indices()
+                .get(self.track_idx)
+                .and_then(|&i| self.tracks.get(i))
+                .cloned(),
             (Focus::Main, View::Search) if self.search_tab == SearchTab::Tracks => {
                 self.search_results.tracks.get(self.search_idx).cloned()
             }
@@ -1251,6 +1329,23 @@ fn classify_remote_404(
         }
         Some(_) => format!("{action} failed: {raw_err}"),
     }
+}
+
+fn filter_track_indices(tracks: &[Track], query: &str) -> Vec<usize> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return (0..tracks.len()).collect();
+    }
+    tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| {
+            t.title.to_lowercase().contains(&q)
+                || t.artist.to_lowercase().contains(&q)
+                || t.album.to_lowercase().contains(&q)
+        })
+        .map(|(i, _)| i)
+        .collect()
 }
 
 fn shift_idx(current: usize, delta: isize, len: usize) -> usize {
@@ -1325,5 +1420,30 @@ mod tests {
             classify_remote_404("Seek", "dev-1", Some(&same), "Spotify API 404 Not Found: Not found."),
             "Seek failed: Spotify API 404 Not Found: Not found."
         );
+    }
+
+    #[test]
+    fn filter_track_indices_matches_title_artist_and_album_case_insensitively() {
+        let mk = |id: &str, title: &str, artist: &str, album: &str| Track {
+            id: id.to_string(),
+            uri: format!("spotify:track:{id}"),
+            title: title.to_string(),
+            artist: artist.to_string(),
+            album: album.to_string(),
+            duration_ms: 200_000,
+            cover_url: None,
+        };
+        let tracks = vec![
+            mk("1", "Midnight City", "M83", "Hurry Up, We're Dreaming"),
+            mk("2", "Blinding Lights", "The Weeknd", "After Hours"),
+            mk("3", "Sunset", "The Midnight", "Endless Summer"),
+        ];
+
+        assert_eq!(filter_track_indices(&tracks, ""), vec![0, 1, 2]);
+        assert_eq!(filter_track_indices(&tracks, "   "), vec![0, 1, 2]);
+        assert_eq!(filter_track_indices(&tracks, "MIDNIGHT"), vec![0, 2]);
+        assert_eq!(filter_track_indices(&tracks, "weeknd"), vec![1]);
+        assert_eq!(filter_track_indices(&tracks, "endless"), vec![2]);
+        assert!(filter_track_indices(&tracks, "nonexistent").is_empty());
     }
 }

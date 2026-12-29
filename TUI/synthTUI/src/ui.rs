@@ -173,12 +173,12 @@ fn render_tracks(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
     let current_id = app.displayed_track().map(|t| t.id.as_str());
     let wide = area.width >= 82;
     let medium = !wide && area.width >= 52;
+    let filtered_indices = app.filtered_track_indices();
 
-    let rows: Vec<Row> = app
-        .tracks
+    let rows: Vec<Row> = filtered_indices
         .iter()
-        .enumerate()
-        .map(|(i, t)| {
+        .map(|&i| {
+            let t = &app.tracks[i];
             let is_current = current_id == Some(t.id.as_str());
             let num = if is_current {
                 "♪".to_string()
@@ -231,9 +231,17 @@ fn render_tracks(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
         )
     };
 
+    let title = if app.editing_filter {
+        format!("{} [filter: {}▌]", app.tracks_title, app.tracks_filter)
+    } else if !app.tracks_filter.is_empty() {
+        format!("{} [filter: {}]", app.tracks_title, app.tracks_filter)
+    } else {
+        app.tracks_title.clone()
+    };
+
     let table = Table::new(rows, widths)
         .header(header)
-        .block(panel_block(&app.tracks_title, focused))
+        .block(panel_block(&title, focused))
         .row_highlight_style(
             Style::default()
                 .bg(SURFACE)
@@ -243,8 +251,8 @@ fn render_tracks(frame: &mut Frame, app: &App, area: Rect, focused: bool) {
         .highlight_symbol("▸ ");
 
     let mut state = TableState::default();
-    if !app.tracks.is_empty() {
-        state.select(Some(app.track_idx));
+    if !filtered_indices.is_empty() {
+        state.select(Some(app.track_idx.min(filtered_indices.len() - 1)));
     }
     frame.render_stateful_widget(table, area, &mut state);
 }

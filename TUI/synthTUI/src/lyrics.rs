@@ -1,8 +1,12 @@
-use crate::spotify::Track;
+use crate::{config::Config, spotify::Track};
 use anyhow::Result;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LyricLine {
     pub time_ms: u64,
     pub text: String,
@@ -16,6 +20,67 @@ pub enum LyricsState {
     Plain(Vec<String>),
     Instrumental,
     NotFound(String),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+enum CachedLyrics {
+    Synced(Vec<LyricLine>),
+    Plain(Vec<String>),
+    NotFound(String),
+}
+
+fn cache_file_path(dir: &Path, track_id: &str) -> Option<PathBuf> {
+    if track_id.trim().is_empty() {
+        return None;
+    }
+    let sanitized: String = track_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    Some(dir.join(format!("{sanitized}.json")))
+}
+
+fn load_cached_lyrics_from(dir: &Path, track_id: &str) -> Option<LyricsState> {
+    let path = cache_file_path(dir, track_id)?;
+    let raw = fs::read_to_string(path).ok()?;
+    let cached: CachedLyrics = serde_json::from_str(&raw).ok()?;
+    Some(match cached {
+        CachedLyrics::Synced(lines) => LyricsState::Synced(lines),
+        CachedLyrics::Plain(lines) => LyricsState::Plain(lines),
+        CachedLyrics::NotFound(msg) => LyricsState::NotFound(msg),
+    })
+}
+
+fn save_cached_lyrics_to(dir: &Path, track_id: &str, state: &LyricsState) {
+    let cached = match state {
+        LyricsState::Synced(lines) => CachedLyrics::Synced(lines.clone()),
+        LyricsState::Plain(lines) => CachedLyrics::Plain(lines.clone()),
+        LyricsState::NotFound(msg) => CachedLyrics::NotFound(msg.clone()),
+        LyricsState::Idle | LyricsState::Loading(_) | LyricsState::Instrumental => return,
+    };
+    let Some(path) = cache_file_path(dir, track_id) else {
+        return;
+    };
+    if fs::create_dir_all(dir).is_err() {
+        return;
+    }
+    if let Ok(json) = serde_json::to_string(&cached) {
+        let _ = fs::write(path, json);
+    }
+}
+
+pub fn load_cached_lyrics(track_id: &str) -> Option<LyricsState> {
+    load_cached_lyrics_from(&Config::lyrics_cache_dir(), track_id)
+}
+
+pub fn save_cached_lyrics(track_id: &str, state: &LyricsState) {
+    save_cached_lyrics_to(&Config::lyrics_cache_dir(), track_id, state);
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -578,5 +643,53 @@ mod tests {
         assert_eq!(sanitize_lyric_line("こんにちは 世界"), "こんにちは 世界");
         assert_eq!(sanitize_lyric_line("안녕하세요"), "안녕하세요");
         assert_eq!(sanitize_lyric_line("Привет мир"), "Привет мир");
+    }
+
+    #[test]
+    fn disk_cache_round_trips_cacheable_states_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "synthtui-lyrics-cache-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+
+        let synced = LyricsState::Synced(vec![LyricLine {
+            time_ms: 12_340,
+            text: "Hello world".to_string(),
+        }]);
+        save_cached_lyrics_to(&dir, "track:abc/123", &synced);
+        match load_cached_lyrics_from(&dir, "track:abc/123") {
+            Some(LyricsState::Synced(lines)) => {
+                assert_eq!(lines.len(), 1);
+                assert_eq!(lines[0].time_ms, 12_340);
+                assert_eq!(lines[0].text, "Hello world");
+            }
+            other => panic!("expected Synced from cache, got {other:?}"),
+        }
+
+        let plain = LyricsState::Plain(vec!["Line 1".to_string(), "Line 2".to_string()]);
+        save_cached_lyrics_to(&dir, "plain-1", &plain);
+        match load_cached_lyrics_from(&dir, "plain-1") {
+            Some(LyricsState::Plain(lines)) => assert_eq!(lines, vec!["Line 1", "Line 2"]),
+            other => panic!("expected Plain from cache, got {other:?}"),
+        }
+
+        let not_found = LyricsState::NotFound("No lyrics".to_string());
+        save_cached_lyrics_to(&dir, "missing-1", &not_found);
+        match load_cached_lyrics_from(&dir, "missing-1") {
+            Some(LyricsState::NotFound(msg)) => assert_eq!(msg, "No lyrics"),
+            other => panic!("expected NotFound from cache, got {other:?}"),
+        }
+
+        save_cached_lyrics_to(&dir, "idle-1", &LyricsState::Idle);
+        save_cached_lyrics_to(&dir, "loading-1", &LyricsState::Loading("Song".to_string()));
+        save_cached_lyrics_to(&dir, "inst-1", &LyricsState::Instrumental);
+        assert!(load_cached_lyrics_from(&dir, "idle-1").is_none());
+        assert!(load_cached_lyrics_from(&dir, "loading-1").is_none());
+        assert!(load_cached_lyrics_from(&dir, "inst-1").is_none());
+
+        let path = cache_file_path(&dir, "../evil/id").unwrap();
+        assert_eq!(path.parent(), Some(dir.as_path()));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

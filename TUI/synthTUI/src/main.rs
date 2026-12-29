@@ -232,7 +232,10 @@ async fn run_diag(
         }
     }
 
-    let (logged_in, is_active, device_name) = auth_state.unwrap();
+    let Some((logged_in, is_active, device_name)) = auth_state else {
+        player.stop();
+        return Ok(());
+    };
     eprintln!(
         "=== diag: auth_state logged_in={logged_in} is_active={is_active} device_name=\"{device_name}\" ==="
     );
