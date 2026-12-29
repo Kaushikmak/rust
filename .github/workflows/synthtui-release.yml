@@ -100,6 +100,12 @@ jobs:
           cargo deb --no-build --no-strip -o dist/
           cargo generate-rpm -o "dist/synthtui-${VERSION}-1.x86_64.rpm"
 
+          DEB_PATH=$(find dist -maxdepth 1 -name "synthtui_${VERSION}-*_amd64.deb" -print -quit)
+          test -n "${DEB_PATH}"
+          cp "${DEB_PATH}" dist/synthtui_amd64.deb
+          cp "dist/synthtui-${VERSION}-1.x86_64.rpm" dist/synthtui-x86_64.rpm
+          cp "dist/${TAR_NAME}" dist/synthtui-linux-x86_64.tar.gz
+
           (cd dist && sha256sum * > SHA256SUMS.txt)
           ls -lh dist/
 

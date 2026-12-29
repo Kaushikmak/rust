@@ -183,6 +183,7 @@ On first launch, `synthtui` walks you through 3 one-time steps (all cached local
 | `Enter` | Open playlist / play track / open album or artist / transfer device or switch PipeWire sink |
 | `1` – `5` | Switch views: **Tracks**, **Search**, **Lyrics**, **Queue**, **Devices** |
 | `/` | Start search (`t` cycles Tracks / Albums / Artists) |
+| `f` | Filter current playlist/library tracks (`Enter` keeps filter, `Esc` clears) |
 | `Space` | Play / Pause (local or active remote device) |
 | `n` / `p` (`>` / `<`) | Next / Previous track |
 | `[` / `]` | Seek `-5s` / `+5s` |
@@ -215,6 +216,7 @@ On first launch, `synthtui` walks you through 3 one-time steps (all cached local
 | `~/.config/synthtui/web_token.json` | Cached PKCE OAuth token, refresh token, and granted scopes (`0600`) |
 | `~/.local/share/synthtui/soloist/` | Soloist API key (`credentials/api_key`), persistent Connect session, and WS discovery files |
 | `~/.cache/synthtui/soloist/` | Soloist audio cache |
+| `~/.cache/synthtui/lyrics/` | Persistent LRCLIB lyrics disk cache |
 | `~/.cache/synthtui/synthtui.log` | Runtime diagnostics log |
 
 ---
@@ -242,6 +244,8 @@ Pushing a tag matching `synthtui-v*` (matching `Cargo.toml`'s version) triggers 
 git tag synthtui-v0.1.0
 git push origin synthtui-v0.1.0
 ```
+
+> **Note:** Starting with the next release, unversioned aliases (`synthtui_amd64.deb`, `synthtui-x86_64.rpm`, `synthtui-linux-x86_64.tar.gz`) are also uploaded alongside the versioned artifacts so `https://github.com/Kaushikmak/rust/releases/latest/download/<asset>` URLs work directly.
 
 ## 📄 License
 

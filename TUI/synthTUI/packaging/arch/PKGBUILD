@@ -11,8 +11,8 @@ optdepends=('pipewire: real-time FFT visualizer via pw-record')
 provides=('synthtui')
 conflicts=('synthtui')
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/Kaushikmak/rust/releases/download/${pkgname}-v${pkgver}/${pkgname}-v${pkgver}-x86_64-unknown-linux-gnu.tar.gz")
-# Replace 'SKIP' with the hash from SHA256SUMS.txt on each release before submitting to AUR.
-sha256sums=('SKIP')
+# Update from SHA256SUMS.txt on each release before submitting to AUR.
+sha256sums=('2e7884910757dfc8931426f65253469b1699c754d0fcb5ea9d0f72666945103f')
 
 package() {
   install -Dm755 "${srcdir}/synthtui" "${pkgdir}/usr/bin/synthtui"
