@@ -89,9 +89,10 @@
   const npArtist = document.getElementById('np-artist');
   const npDeviceBadge = document.getElementById('np-device-badge');
   const npVol = document.getElementById('np-vol');
-  const progressFill = document.getElementById('progress-fill');
+  const seekSlider = document.getElementById('seek-slider');
   const npTime = document.getElementById('np-time');
   const npStatusText = document.getElementById('np-status-text');
+  let isSeeking = false;
 
   function announce(msg) {
     announcer.textContent = '';
@@ -215,6 +216,23 @@
     });
   }
 
+  function syncProgressUI() {
+    const track = TRACKS[state.trackIdx];
+    const maxSec = Math.max(1, track.durationSec);
+    const clamped = Math.max(0, Math.min(maxSec, state.progressSec));
+    const rounded = Math.floor(clamped);
+    const formattedPos = formatTime(clamped);
+    const formattedDur = formatTime(maxSec);
+
+    seekSlider.max = String(maxSec);
+    seekSlider.value = String(rounded);
+    seekSlider.style.setProperty('--attr-min', seekSlider.min || '0');
+    seekSlider.style.setProperty('--attr-max', String(maxSec));
+    seekSlider.style.setProperty('--control-value', String(rounded));
+    seekSlider.setAttribute('aria-valuetext', `${formattedPos} of ${formattedDur}`);
+    npTime.textContent = `${formattedPos} / ${formattedDur}`;
+  }
+
   function updateUI() {
     const track = TRACKS[state.trackIdx];
     const dev = currentDevice();
@@ -231,9 +249,7 @@
     npDeviceBadge.textContent = modeText;
     npVol.textContent = dev.vol;
 
-    const pct = Math.min(100, (state.progressSec / track.durationSec) * 100);
-    progressFill.style.inlineSize = `${pct.toFixed(1)}%`;
-    npTime.textContent = `${formatTime(state.progressSec)} / ${formatTime(track.durationSec)}`;
+    syncProgressUI();
     npStatusText.textContent = dev.remote
       ? `Synced to ${dev.name} · Calm ambient wave active`
       : 'Real-time PipeWire FFT active';
@@ -311,13 +327,11 @@
       ctx.fillRect(i * barW + 1, h - bh, Math.max(1, barW - 2), bh);
     }
 
-    if (state.playing) {
+    if (state.playing && !isSeeking) {
       const prevSec = Math.floor(state.progressSec);
       state.progressSec = (state.progressSec + dt) % TRACKS[state.trackIdx].durationSec;
       if (Math.floor(state.progressSec) !== prevSec) {
-        const track = TRACKS[state.trackIdx];
-        npTime.textContent = `${formatTime(state.progressSec)} / ${formatTime(track.durationSec)}`;
-        progressFill.style.inlineSize = `${((state.progressSec / track.durationSec) * 100).toFixed(1)}%`;
+        syncProgressUI();
         renderLyrics();
       }
     }
@@ -341,6 +355,109 @@
     drawFrame(performance.now());
     ensureLoop();
   });
+
+  // Seekable playback progress slider
+  const handleSeekInput = () => {
+    state.progressSec = Number(seekSlider.value) || 0;
+    syncProgressUI();
+    renderLyrics();
+  };
+  seekSlider.addEventListener('pointerdown', () => {
+    isSeeking = true;
+  });
+  seekSlider.addEventListener('pointerup', () => {
+    isSeeking = false;
+  });
+  seekSlider.addEventListener('pointercancel', () => {
+    isSeeking = false;
+  });
+  seekSlider.addEventListener('change', () => {
+    isSeeking = false;
+    handleSeekInput();
+  });
+  seekSlider.addEventListener('input', handleSeekInput);
+
+  // Non-blocking latest GitHub release lookup with silent fallback to v0.1.0
+  async function loadLatestRelease() {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const allowedPrefix = 'https://github.com/Kaushikmak/rust/releases/download/';
+
+    try {
+      const res = await fetch('https://api.github.com/repos/Kaushikmak/rust/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+        signal: controller.signal,
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data || typeof data !== 'object') return;
+
+      const badge = document.getElementById('release-badge');
+      if (badge && typeof data.tag_name === 'string' && /^[\w.+-]{1,40}$/.test(data.tag_name)) {
+        badge.textContent = data.tag_name;
+      }
+
+      if (!Array.isArray(data.assets)) return;
+      const pickAsset = (suffix, prefer) => {
+        const matches = data.assets.filter(
+          (a) =>
+            a &&
+            typeof a.name === 'string' &&
+            typeof a.browser_download_url === 'string' &&
+            a.browser_download_url.startsWith(allowedPrefix) &&
+            /^[\w.+-]+$/.test(a.name) &&
+            /synthtui/i.test(a.name) &&
+            a.name.endsWith(suffix)
+        );
+        if (!matches.length) return null;
+        return matches.find((a) => a.name.includes(prefer)) || matches[0];
+      };
+
+      const applyInstall = (copyId, codeId, copyCmd, displayCmd) => {
+        const copyBtn = document.getElementById(copyId);
+        const codeEl = document.getElementById(codeId);
+        if (copyBtn) copyBtn.dataset.copy = copyCmd;
+        if (codeEl) codeEl.textContent = displayCmd;
+      };
+
+      const deb = pickAsset('.deb', 'amd64');
+      if (deb) {
+        const url = deb.browser_download_url;
+        applyInstall(
+          'inst-copy-deb',
+          'inst-code-deb',
+          `curl -fLO ${url} && sudo apt install ./${deb.name}`,
+          `curl -fLO ${url}\nsudo apt install ./${deb.name}`
+        );
+      }
+
+      const rpm = pickAsset('.rpm', 'x86_64');
+      if (rpm) {
+        const url = rpm.browser_download_url;
+        applyInstall(
+          'inst-copy-rpm',
+          'inst-code-rpm',
+          `curl -fLO ${url} && sudo dnf install ./${rpm.name}`,
+          `curl -fLO ${url}\nsudo dnf install ./${rpm.name}`
+        );
+      }
+
+      const tar = pickAsset('.tar.gz', 'x86_64-unknown-linux-gnu');
+      if (tar) {
+        const url = tar.browser_download_url;
+        applyInstall(
+          'inst-copy-tar',
+          'inst-code-tar',
+          `curl -fL ${url} | tar -xz && mkdir -p ~/.local/bin && install -m 755 synthtui ~/.local/bin/synthtui`,
+          `curl -fL ${url} | tar -xz\nmkdir -p ~/.local/bin && install -m 755 synthtui ~/.local/bin/synthtui`
+        );
+      }
+    } catch {
+      // Offline, timed out, or rate-limited — keep hardcoded v0.1.0 defaults.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   // Copy buttons
   document.querySelectorAll('.copy-btn').forEach((btn) => {
@@ -421,4 +538,5 @@
   resizeCanvas();
   drawFrame(performance.now());
   ensureLoop();
+  loadLatestRelease();
 })();

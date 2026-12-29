@@ -7,6 +7,18 @@
   <meta name="description" content="synthTUI — A fast, keyboard-first Rust Spotify TUI with official Soloist lossless playback, Spotify Connect cross-device sync, PipeWire FFT visuals, and smart synced lyrics.">
   <meta name="theme-color" content="#0c0e0d">
   <title>synthTUI — Spotify, rebuilt for the terminal</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0e0d'/%3E%3Ccircle cx='32' cy='32' r='16' fill='%231db954'/%3E%3C/svg%3E">
+  <meta property="og:title" content="synthTUI — Spotify, rebuilt for the terminal">
+  <meta property="og:description" content="A fast, keyboard-first Rust Spotify TUI with official Soloist lossless playback, Spotify Connect cross-device sync, PipeWire FFT visuals, and smart synced lyrics.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://synthtui-web-production.up.railway.app/">
+  <meta property="og:image" content="https://synthtui-web-production.up.railway.app/assets/tracks-blinding-lights.png">
+  <meta property="og:image:alt" content="synthTUI terminal interface showing Liked Songs and live PipeWire FFT spectrum">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="synthTUI — Spotify, rebuilt for the terminal">
+  <meta name="twitter:description" content="Official Soloist lossless playback, real-time PipeWire FFT visuals, Spotify Connect cross-device sync, and smart synced lyrics in a 6.6 MB Rust binary.">
+  <meta name="twitter:image" content="https://synthtui-web-production.up.railway.app/assets/tracks-blinding-lights.png">
+  <meta name="twitter:image:alt" content="synthTUI terminal interface showing Liked Songs and live PipeWire FFT spectrum">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -176,9 +188,17 @@
                 </span>
               </div>
               <div class="np-progress-row">
-                <div class="progress-track" aria-hidden="true">
-                  <div class="progress-fill" id="progress-fill"></div>
-                </div>
+                <label for="seek-slider" class="visually-hidden">Seek playback position</label>
+                <input
+                  type="range"
+                  id="seek-slider"
+                  class="seek-slider"
+                  min="0"
+                  max="200"
+                  step="1"
+                  value="88"
+                  aria-valuetext="01:28 of 03:20"
+                >
                 <span class="np-time" id="np-time">01:28 / 03:20</span>
               </div>
               <div class="np-status">
@@ -245,7 +265,10 @@
     <section id="install" class="section">
       <div class="container install-wrap">
         <div class="section-head reveal-block">
-          <h2>Installation</h2>
+          <div class="section-head-row">
+            <h2>Installation</h2>
+            <span class="release-badge" id="release-badge" title="Latest detected GitHub release">synthtui-v0.1.0</span>
+          </div>
           <p class="section-sub">
             Install via your Linux package manager, Cargo, or prebuilt tarball. Requires
             <strong>Linux x86_64</strong>, <strong>PipeWire</strong>, and <strong>Spotify Premium</strong>.
@@ -267,9 +290,9 @@
               <div class="install-panel-inner">
                 <div class="step-header">
                   <span>Ubuntu / Debian (.deb from GitHub Releases)</span>
-                  <button type="button" class="copy-btn" data-copy="curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui_0.1.0-1_amd64.deb && sudo apt install ./synthtui_0.1.0-1_amd64.deb">Copy</button>
+                  <button type="button" class="copy-btn" id="inst-copy-deb" data-copy="curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui_0.1.0-1_amd64.deb && sudo apt install ./synthtui_0.1.0-1_amd64.deb">Copy</button>
                 </div>
-                <pre><code>curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui_0.1.0-1_amd64.deb
+                <pre><code id="inst-code-deb">curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui_0.1.0-1_amd64.deb
 sudo apt install ./synthtui_0.1.0-1_amd64.deb</code></pre>
               </div>
             </div>
@@ -278,9 +301,9 @@ sudo apt install ./synthtui_0.1.0-1_amd64.deb</code></pre>
               <div class="install-panel-inner">
                 <div class="step-header">
                   <span>Fedora / RHEL (.rpm from GitHub Releases)</span>
-                  <button type="button" class="copy-btn" data-copy="curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-0.1.0-1.x86_64.rpm && sudo dnf install ./synthtui-0.1.0-1.x86_64.rpm">Copy</button>
+                  <button type="button" class="copy-btn" id="inst-copy-rpm" data-copy="curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-0.1.0-1.x86_64.rpm && sudo dnf install ./synthtui-0.1.0-1.x86_64.rpm">Copy</button>
                 </div>
-                <pre><code>curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-0.1.0-1.x86_64.rpm
+                <pre><code id="inst-code-rpm">curl -fLO https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-0.1.0-1.x86_64.rpm
 sudo dnf install ./synthtui-0.1.0-1.x86_64.rpm</code></pre>
               </div>
             </div>
@@ -311,9 +334,9 @@ makepkg -si</code></pre>
               <div class="install-panel-inner">
                 <div class="step-header">
                   <span>Any Linux (prebuilt x86_64 tarball)</span>
-                  <button type="button" class="copy-btn" data-copy="curl -fL https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-v0.1.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz && mkdir -p ~/.local/bin && install -m 755 synthtui ~/.local/bin/synthtui">Copy</button>
+                  <button type="button" class="copy-btn" id="inst-copy-tar" data-copy="curl -fL https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-v0.1.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz && mkdir -p ~/.local/bin && install -m 755 synthtui ~/.local/bin/synthtui">Copy</button>
                 </div>
-                <pre><code>curl -fL https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-v0.1.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
+                <pre><code id="inst-code-tar">curl -fL https://github.com/Kaushikmak/rust/releases/download/synthtui-v0.1.0/synthtui-v0.1.0-x86_64-unknown-linux-gnu.tar.gz | tar -xz
 mkdir -p ~/.local/bin &amp;&amp; install -m 755 synthtui ~/.local/bin/synthtui</code></pre>
               </div>
             </div>
