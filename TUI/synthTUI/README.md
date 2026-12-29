@@ -12,7 +12,7 @@ Fast, keyboard-first Rust TUI with **true Spotify Connect cross-device sync**, o
   <img alt="Spotify Soloist" src="https://img.shields.io/badge/Engine-Soloist%202.1.1.11-1DB954?style=flat-square" />
   <img alt="PipeWire FFT" src="https://img.shields.io/badge/Visualizer-PipeWire%20FFT-4B9CD3?style=flat-square" />
   <img alt="Linux x86_64" src="https://img.shields.io/badge/Platform-Linux%20x86__64-24292F?style=flat-square&logo=linux&logoColor=white" />
-  <img alt="Unit Tests" src="https://img.shields.io/badge/Tests-27%20passing-1DB954?style=flat-square" />
+  <img alt="Unit Tests" src="https://img.shields.io/badge/Tests-29%20passing-1DB954?style=flat-square" />
   <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-blue?style=flat-square" />
 </p>
 
@@ -234,7 +234,7 @@ On first launch, `synthtui` walks you through 3 one-time steps (all cached local
 ## 🧪 Development & Releases
 
 ```bash
-cargo test              # 27 unit tests (FFT, k-means palette, LRCLIB ranking, Connect parser & 404 recovery, UI layout)
+cargo test              # 29 unit tests (FFT, k-means palette, LRCLIB ranking & cache, track filter, Connect parser, UI layout)
 cargo build --release   # Optimized binary (~6.6 MB, zero warnings)
 ```
 
