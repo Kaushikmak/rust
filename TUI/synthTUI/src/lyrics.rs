@@ -404,6 +404,10 @@ pub fn sanitize_lyric_line(raw: &str) -> String {
         .to_string()
 }
 
+pub fn has_combining_marks(text: &str) -> bool {
+    text.chars().any(is_combining_mark)
+}
+
 fn is_combining_mark(c: char) -> bool {
     matches!(
         c as u32,
@@ -643,6 +647,9 @@ mod tests {
         assert_eq!(sanitize_lyric_line("こんにちは 世界"), "こんにちは 世界");
         assert_eq!(sanitize_lyric_line("안녕하세요"), "안녕하세요");
         assert_eq!(sanitize_lyric_line("Привет мир"), "Привет мир");
+        assert!(!has_combining_marks("I’m blinded — ♪"));
+        assert!(!has_combining_marks("こんにちは 世界"));
+        assert!(has_combining_marks("लैला लाई"));
     }
 
     #[test]

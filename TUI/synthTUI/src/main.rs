@@ -16,7 +16,10 @@ use config::Config;
 use crossterm::{
     event::{self, Event},
     execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
+    terminal::{
+        BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen,
+        disable_raw_mode, enable_raw_mode,
+    },
 };
 use player::{PlayerEngine, PlayerEvent};
 use ratatui::{Terminal, backend::CrosstermBackend};
@@ -307,24 +310,25 @@ async fn run_loop(
         let cur_lyric_sig = match &app.lyrics {
             lyrics::LyricsState::Synced(lines) if app.view == app::View::Lyrics => {
                 let idx = lyrics::active_lyric_index(lines, app.live_position_ms()).unwrap_or(0);
-                let has_non_ascii = lines.iter().any(|l| !l.text.is_ascii());
-                Some((idx, has_non_ascii))
+                let has_combining = lines.iter().any(|l| lyrics::has_combining_marks(&l.text));
+                Some((idx, has_combining))
             }
             lyrics::LyricsState::Plain(lines) if app.view == app::View::Lyrics => {
-                let has_non_ascii = lines.iter().any(|l| !l.is_ascii());
-                Some((app.lyrics_scroll, has_non_ascii))
+                let has_combining = lines.iter().any(|l| lyrics::has_combining_marks(l));
+                Some((app.lyrics_scroll, has_combining))
             }
             _ => None,
         };
         let lyric_redraw_needs_clear = cur_lyric_sig != prev_lyric_sig
-            && (cur_lyric_sig.is_some_and(|(_, non_ascii)| non_ascii)
-                || prev_lyric_sig.is_some_and(|(_, non_ascii)| non_ascii));
-        if app.view != prev_view
+            && (cur_lyric_sig.is_some_and(|(_, has_combining)| has_combining)
+                || prev_lyric_sig.is_some_and(|(_, has_combining)| has_combining));
+        let needs_clear = app.view != prev_view
             || app.focus != prev_focus
             || app.show_help != prev_help
             || cur_track_id != prev_track_id
-            || lyric_redraw_needs_clear
-        {
+            || lyric_redraw_needs_clear;
+        if needs_clear {
+            let _ = execute!(terminal.backend_mut(), BeginSynchronizedUpdate);
             terminal.clear()?;
             prev_view = app.view;
             prev_focus = app.focus;
@@ -332,7 +336,13 @@ async fn run_loop(
             prev_track_id = cur_track_id;
             prev_lyric_sig = cur_lyric_sig;
         }
-        terminal.draw(|f| ui::render(f, app))?;
+        let draw_err = terminal.draw(|f| ui::render(f, app)).err();
+        if needs_clear {
+            let _ = execute!(terminal.backend_mut(), EndSynchronizedUpdate);
+        }
+        if let Some(e) = draw_err {
+            return Err(e.into());
+        }
 
         tokio::select! {
             _ = sync_tick.tick() => {
