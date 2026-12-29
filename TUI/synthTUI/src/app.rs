@@ -1303,9 +1303,20 @@ async fn handle_remote_result(
         }
         Err(e) => {
             let msg = e.to_string();
-            if msg.contains("404") {
+            if msg.contains("404") || msg.contains("403") {
                 if let Ok(snap) = spotify.playback_state().await {
-                    let message = classify_remote_404(action, device_id, snap.as_ref(), &msg);
+                    let message = if msg.contains("404") {
+                        classify_remote_404(action, device_id, snap.as_ref(), &msg)
+                    } else {
+                        match classify_remote_403(action, snap.as_ref(), &msg) {
+                            Ok(status) => {
+                                let _ = tx.send(AppMessage::ConnectStateSynced(snap));
+                                let _ = tx.send(AppMessage::Status(status));
+                                return;
+                            }
+                            Err(err) => err,
+                        }
+                    };
                     let _ = tx.send(AppMessage::ConnectStateSynced(snap));
                     let _ = tx.send(AppMessage::Error(message));
                     return;
@@ -1314,6 +1325,28 @@ async fn handle_remote_result(
             let _ = tx.send(AppMessage::Error(format!("{action} failed: {msg}")));
         }
     }
+}
+
+/// Returns `Ok(status)` when a 403 "Restriction violated" merely meant the remote
+/// device was already in the requested play/pause state (race between polls).
+fn classify_remote_403(
+    action: &str,
+    snap: Option<&PlaybackSnapshot>,
+    raw_err: &str,
+) -> Result<String, String> {
+    if raw_err.contains("Restriction violated") {
+        if action == "Playback control" {
+            if let Some(s) = snap {
+                return Ok(if s.is_playing {
+                    "Playing (synced)".to_string()
+                } else {
+                    "Paused (synced)".to_string()
+                });
+            }
+        }
+        return Err(format!("{action} not allowed right now (state synced)"));
+    }
+    Err(format!("{action} failed: {raw_err}"))
 }
 
 fn classify_remote_404(
@@ -1419,6 +1452,35 @@ mod tests {
         assert_eq!(
             classify_remote_404("Seek", "dev-1", Some(&same), "Spotify API 404 Not Found: Not found."),
             "Seek failed: Spotify API 404 Not Found: Not found."
+        );
+    }
+
+    #[test]
+    fn classify_remote_403_syncs_restriction_violated() {
+        let paused = PlaybackSnapshot {
+            track: None,
+            is_playing: false,
+            progress_ms: 1000,
+            volume_percent: None,
+            shuffle_state: false,
+            repeat_state: RepeatState::Off,
+            device: None,
+        };
+        assert_eq!(
+            classify_remote_403(
+                "Playback control",
+                Some(&paused),
+                "Spotify API 403 Forbidden: Player command failed: Restriction violated (UNKNOWN)"
+            ),
+            Ok("Paused (synced)".to_string())
+        );
+        assert_eq!(
+            classify_remote_403(
+                "Prev",
+                Some(&paused),
+                "Spotify API 403 Forbidden: Player command failed: Restriction violated (UNKNOWN)"
+            ),
+            Err("Prev not allowed right now (state synced)".to_string())
         );
     }
 
